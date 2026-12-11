@@ -61,7 +61,7 @@ struct THugeAdmissionEnv {
                 case TEvBlobStorage::EvVPut:
                     // the skeleton front passes the put on to the skeleton, which reserves Fresh chunks
                     if (IActor *actor = Env.Runtime->GetActor(ev->GetRecipientRewrite()); actor &&
-                            TypeName(*actor).EndsWith("::TSkeleton")) {
+                            actor->GetActivityType() == NKikimrServices::TActivity::VDISK_SKELETON) {
                         Skeleton = ev->GetRecipientRewrite();
                     }
                     break;
