@@ -2,7 +2,8 @@
 
 namespace NKikimr {
 
-    void TScrubCoroImpl::Handle(NMon::TEvHttpInfo::TPtr ev) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::Handle(NMon::TEvHttpInfo::TPtr ev) {
         const auto& cgi = ev->Get()->Request.GetParams();
         ui32 maxUnreadableBlobs = 100;
         if (cgi.Has("maxUnreadableBlobs")) {
@@ -11,7 +12,8 @@ namespace NKikimr {
         Send(ev->Sender, new NMon::TEvHttpInfoRes(RenderHtml(maxUnreadableBlobs), ev->Get()->SubRequestId));
     }
 
-    TString TScrubCoroImpl::RenderHtml(ui32 maxUnreadableBlobs) const {
+    template <class TSstIndex>
+    TString TScrubCoroImpl<TSstIndex>::RenderHtml(ui32 maxUnreadableBlobs) const {
         TStringStream out;
         HTML(out) {
             DIV_CLASS("panel panel-info") {
@@ -59,5 +61,11 @@ namespace NKikimr {
         }
         return out.Str();
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template void TScrubCoroImpl<TSstIndex>::Handle(NMon::TEvHttpInfo::TPtr ev); \
+    template TString TScrubCoroImpl<TSstIndex>::RenderHtml(ui32 maxUnreadableBlobs) const;
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

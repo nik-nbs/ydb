@@ -3,6 +3,7 @@
 #include "query_statdb_stream.h"
 #include <ydb/core/blobstorage/vdisk/hulldb/hull_ds_all_snap.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/hull_ds_all_snap_events.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/util/format.h>
 
 #include <algorithm>
@@ -260,47 +261,31 @@ namespace NKikimr {
         (std::same_as<TKey, TKeyBlock> && std::same_as<TMemRec, TMemRecBlock>) ||
         (std::same_as<TKey, TKeyBarrier> && std::same_as<TMemRec, TMemRecBarrier>);
 
-    template <class TKey, class TMemRec>
-    void EmplaceSnapshot(
-            std::optional<TLevelIndexSnapshot<TKey, TMemRec>>& snapshot,
-            THullDsSnap&& fullSnapshot);
-
-    template <>
-    void EmplaceSnapshot<TKeyLogoBlob, TMemRecLogoBlob>(
-            std::optional<TLevelIndexSnapshot<TKeyLogoBlob, TMemRecLogoBlob>>& snapshot,
-            THullDsSnap&& fullSnapshot)
-    {
-        snapshot.emplace(std::move(fullSnapshot.LogoBlobsSnap));
-    }
-
-    template <>
-    void EmplaceSnapshot<TKeyBlock, TMemRecBlock>(
-            std::optional<TLevelIndexSnapshot<TKeyBlock, TMemRecBlock>>& snapshot,
-            THullDsSnap&& fullSnapshot)
-    {
-        snapshot.emplace(std::move(fullSnapshot.BlocksSnap));
-    }
-
-    template <>
-    void EmplaceSnapshot<TKeyBarrier, TMemRecBarrier>(
-            std::optional<TLevelIndexSnapshot<TKeyBarrier, TMemRecBarrier>>& snapshot,
-            THullDsSnap&& fullSnapshot)
-    {
-        snapshot.emplace(std::move(fullSnapshot.BarriersSnap));
+    template <class TKey, class TSnapshot, class TSstIndex>
+    void EmplaceSnapshot(std::optional<TSnapshot>& snapshot, THullDsSnap<TSstIndex>&& fullSnapshot) {
+        if constexpr (std::same_as<TKey, TKeyLogoBlob>) {
+            snapshot.emplace(std::move(fullSnapshot.LogoBlobsSnap));
+        } else if constexpr (std::same_as<TKey, TKeyBlock>) {
+            snapshot.emplace(std::move(fullSnapshot.BlocksSnap));
+        } else {
+            static_assert(std::same_as<TKey, TKeyBarrier>);
+            snapshot.emplace(std::move(fullSnapshot.BarriersSnap));
+        }
     }
 
     template <
         class TKey,
         class TMemRec,
+        class TSstIndex,
         class TRequest = TEvBlobStorage::TEvVDbStat,
         class TResponse = TEvBlobStorage::TEvVDbStatResult>
         requires CStatDb<TKey, TMemRec>
     class TLevelIndexStatActor
-        : public TActorBootstrapped<TLevelIndexStatActor<TKey, TMemRec, TRequest, TResponse>>
+        : public TActorBootstrapped<TLevelIndexStatActor<TKey, TMemRec, TSstIndex, TRequest, TResponse>>
     {
-        using TThis = TLevelIndexStatActor<TKey, TMemRec, TRequest, TResponse>;
+        using TThis = TLevelIndexStatActor<TKey, TMemRec, TSstIndex, TRequest, TResponse>;
         using TBase = TActorBootstrapped<TThis>;
-        using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>;
+        using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TDbSstIndex<TKey, TMemRec, TSstIndex>>;
         using TYieldedState = TDbStatYieldedState<TKey, TMemRec>;
         using TTraversal = std::function<std::optional<TYieldedState>(
             const TLevelIndexSnapshot&, std::optional<TYieldedState>)>;
@@ -317,9 +302,262 @@ namespace NKikimr {
             ContinueTraversal();
         }
 
-        void PrepareStat(IOutputStream& str, bool pretty);
+        void PrepareStat(IOutputStream& str, bool pretty) {
+            if constexpr (std::same_as<TKey, TKeyLogoBlob>) {
+                // aggregation class
+                struct TAggr {
+                    TAggr(IOutputStream &str, bool pretty)
+                        : Str(str)
+                        , Pretty(pretty)
+                    {}
 
-        void PrepareStat(std::unique_ptr<TResponse>& result);
+                    void BeginKey(const TKeyLogoBlob&) {
+                    }
+
+                    void UpdateFreshRecord(const TMemRecLogoBlob& memRec, const TRope*,
+                            const TKeyLogoBlob& key, ui64) {
+                        Update(key, memRec);
+                    }
+
+                    void UpdateLevelRecord(const TMemRecLogoBlob& memRec, const TDiskPart*,
+                            const TKeyLogoBlob& key, ui64,
+                            const void*) {
+                        Update(key, memRec);
+                    }
+
+                    void FinishKey(const TKeyLogoBlob&) {
+                    }
+
+                    void Update(const TKeyLogoBlob& key, const TMemRecLogoBlob& memRec) {
+                        Tablets.Update(key.LogoBlobID(), memRec);
+                    }
+
+                    void Finish() {
+                        Tablets.Finish(Str, Pretty);
+                    }
+
+                    TAllTablets Tablets;
+                    IOutputStream &Str;
+                    bool Pretty;
+                };
+
+                SetAggregator(std::make_shared<TAggr>(str, pretty));
+            } else if constexpr (std::same_as<TKey, TKeyBlock>) {
+                // aggregation class
+                struct TAggr {
+                    TAggr(IOutputStream &str, bool pretty)
+                        : Str(str)
+                        , Pretty(pretty)
+                    {}
+
+                    void BeginKey(const TKeyBlock&) {
+                    }
+
+                    void UpdateFreshRecord(const TMemRecBlock& memRec, const TRope*,
+                            const TKeyBlock& key, ui64) {
+                        Update(key, memRec);
+                    }
+
+                    void UpdateLevelRecord(const TMemRecBlock& memRec, const TDiskPart*,
+                            const TKeyBlock& key, ui64,
+                            const void*) {
+                        Update(key, memRec);
+                    }
+
+                    void FinishKey(const TKeyBlock&) {
+                    }
+
+                    void Update(const TKeyBlock &key,
+                                const TMemRecBlock &memRec) {
+                        TValue &v = Map[key.TabletId];
+                        v.Number++;
+                        v.BlockedGeneration = Max(v.BlockedGeneration, memRec.BlockedGeneration);
+                    }
+
+                    void Finish() {
+                        // render output
+                        HTML(Str) {
+                            DIV_CLASS("panel panel-info") {
+                                DIV_CLASS("panel-heading") {
+                                    Str << "Per Tablet Blocks Statistics";
+                                }
+                                DIV_CLASS("panel-body") {
+                                    TABLE_SORTABLE_CLASS ("table table-condensed") {
+                                        TABLEHEAD() {
+                                            TABLER() {
+                                                TABLEH() {Str << "TabletId";}
+                                                TABLEH() {Str << "Records";}
+                                                TABLEH() {Str << "BlockedGeneration";}
+                                            }
+                                        }
+                                        TABLEBODY() {
+                                            for (const auto &x : Map) {
+                                                TABLER() {
+                                                    const ui64 tabletId = x.first;
+                                                    const TValue &val = x.second;
+                                                    TABLED() {Str << tabletId;}
+                                                    TABLED() {Str << val.Number;}
+                                                    TABLED() {Str << val.BlockedGeneration;}
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    //BlockedGeneration
+                    struct TValue {
+                        ui64 Number = 0;
+                        ui32 BlockedGeneration = 0;
+                    };
+
+                    using TMapType = TMap<ui64, TValue>; // TabletId -> TValue
+
+                    TMapType Map;
+                    IOutputStream &Str;
+                    bool Pretty;
+                };
+
+
+                SetAggregator(std::make_shared<TAggr>(str, pretty));
+            } else {
+                // aggregation class
+                struct TAggr {
+                    TAggr(IOutputStream &str, bool pretty)
+                        : Str(str)
+                        , Pretty(pretty)
+                    {}
+
+                    void BeginKey(const TKeyBarrier&) {
+                    }
+
+                    void UpdateFreshRecord(const TMemRecBarrier& memRec, const TRope*,
+                            const TKeyBarrier& key, ui64) {
+                        Update(key, memRec);
+                    }
+
+                    void UpdateLevelRecord(const TMemRecBarrier& memRec, const TDiskPart*,
+                            const TKeyBarrier& key, ui64,
+                            const void*) {
+                        Update(key, memRec);
+                    }
+
+                    void FinishKey(const TKeyBarrier&) {
+                    }
+
+                    void Update(const TKeyBarrier &key,
+                                const TMemRecBarrier &memRec) {
+                        auto mapKey = TMapKey(key.TabletId, key.Channel, bool(key.Hard));
+                        TValue &v = Map[mapKey];
+                        v.Number++;
+                        std::tuple<ui32, ui32> newVal(memRec.CollectGen, memRec.CollectStep);
+                        std::tuple<ui32, ui32> curVal(v.CollectGen, v.CollectStep);
+                        if (newVal > curVal) {
+                            v.CollectGen = memRec.CollectGen;
+                            v.CollectStep = memRec.CollectStep;
+                        }
+                    }
+
+                    void Finish() {
+                        // render output
+                        HTML(Str) {
+                            DIV_CLASS("panel panel-info") {
+                                DIV_CLASS("panel-heading") {
+                                    Str << "Per Tablet Blocks Statistics";
+                                }
+                                DIV_CLASS("panel-body") {
+                                    TABLE_SORTABLE_CLASS ("table table-condensed") {
+                                        TABLEHEAD() {
+                                            TABLER() {
+                                                TABLEH() {Str << "TabletId";}
+                                                TABLEH() {Str << "Channel";}
+                                                TABLEH() {Str << "Hard";}
+                                                TABLEH() {Str << "Records";}
+                                                TABLEH() {Str << "Last Seen Value (w/o quorum)";}
+                                            }
+                                        }
+                                        TABLEBODY() {
+                                            for (const auto &x : Map) {
+                                                TABLER() {
+                                                    const TMapKey &mapKey = x.first;
+                                                    const TValue &val = x.second;
+                                                    TABLED() {Str << std::get<0>(mapKey);}
+                                                    TABLED() {Str << std::get<1>(mapKey);}
+                                                    TABLED() {Str << int(std::get<2>(mapKey));}
+                                                    TABLED() {Str << val.Number;}
+                                                    TABLED() {Str << val.CollectGen << ":"
+                                                                  << val.CollectStep;}
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    //BlockedGeneration
+                    struct TValue {
+                        ui64 Number = 0;
+                        ui32 CollectGen = 0;
+                        ui32 CollectStep = 0;
+                    };
+
+                    using TBarrierKind = bool; // hard=true or soft=false
+                    using TMapKey = std::tuple<ui64, ui32, TBarrierKind>;
+                    using TMapType = TMap<TMapKey, TValue>; // TMapKey -> TValue
+
+                    TMapType Map;
+                    IOutputStream &Str;
+                    bool Pretty;
+                };
+
+
+                SetAggregator(std::make_shared<TAggr>(str, pretty));
+            }
+        }
+
+        void PrepareStat(std::unique_ptr<TResponse>& result) {
+            // aggregation class
+            struct TAggr {
+                TAggr(std::unique_ptr<TEvGetLogoBlobIndexStatResponse> &result)
+                    : Result(result)
+                {}
+
+                void BeginKey(const TKeyLogoBlob&) {
+                }
+
+                void UpdateFreshRecord(const TMemRecLogoBlob& memRec, const TRope*,
+                        const TKeyLogoBlob& key, ui64) {
+                    Update(key, memRec);
+                }
+
+                void UpdateLevelRecord(const TMemRecLogoBlob& memRec, const TDiskPart*,
+                        const TKeyLogoBlob& key, ui64,
+                        const void*) {
+                    Update(key, memRec);
+                }
+
+                void FinishKey(const TKeyLogoBlob&) {
+                }
+
+                void Update(const TKeyLogoBlob& key, const TMemRecLogoBlob& memRec) {
+                    Tablets.Update(key.LogoBlobID(), memRec);
+                }
+
+                void Finish() {
+                    auto stat = Result->Record.mutable_stat();
+                    Tablets.Finish(stat->mutable_tablets(), stat->mutable_channels());
+                }
+
+                TAllTablets Tablets;
+                std::unique_ptr<TEvGetLogoBlobIndexStatResponse> &Result;
+            };
+
+            SetAggregator(std::make_shared<TAggr>(result));
+        }
 
         template <class TAggr>
         void SetAggregator(std::shared_ptr<TAggr> aggr) {
@@ -358,8 +596,8 @@ namespace NKikimr {
             TThis::Send(ParentId, new TEvTakeHullSnapshot(true));
         }
 
-        void Handle(TEvTakeHullSnapshotResult::TPtr& ev) {
-            EmplaceSnapshot<TKey, TMemRec>(Snapshot, std::move(ev->Get()->Snap));
+        void Handle(typename TEvTakeHullSnapshotResult<TSstIndex>::TPtr& ev) {
+            EmplaceSnapshot<TKey>(Snapshot, std::move(ev->Get()->Snap));
             ContinueTraversal();
         }
 
@@ -381,7 +619,7 @@ namespace NKikimr {
         STRICT_STFUNC(StateFunc, {
             cFunc(TEvents::TSystem::Wakeup, HandleWakeup);
             cFunc(TEvents::TSystem::PoisonPill, PassAway);
-            hFunc(TEvTakeHullSnapshotResult, Handle);
+            hFunc(TEvTakeHullSnapshotResult<TSstIndex>, Handle);
         })
 
     public:
@@ -414,12 +652,13 @@ namespace NKikimr {
         std::optional<TYieldedState> YieldedState;
     };
 
+    template <class TSstIndex>
     class TLogoBlobIndexStatStreamActor
-        : public TActorBootstrapped<TLogoBlobIndexStatStreamActor>
+        : public TActorBootstrapped<TLogoBlobIndexStatStreamActor<TSstIndex>>
     {
         using TThis = TLogoBlobIndexStatStreamActor;
         using TBase = TActorBootstrapped<TThis>;
-        using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKeyLogoBlob, TMemRecLogoBlob>;
+        using TLevelIndexSnapshot = TLogoBlobsSnapshot<TSstIndex>;
         using TYieldedState = TDbStatYieldedState<TKeyLogoBlob, TMemRecLogoBlob>;
         using TResponse = TEvGetLogoBlobIndexStatResponse;
         using TAck = TEvGetLogoBlobIndexStatResponseAck;
@@ -494,8 +733,8 @@ namespace NKikimr {
             RequestSnapshot();
         }
 
-        void Handle(TEvTakeHullSnapshotResult::TPtr& ev) {
-            EmplaceSnapshot<TKeyLogoBlob, TMemRecLogoBlob>(Snapshot, std::move(ev->Get()->Snap));
+        void Handle(typename TEvTakeHullSnapshotResult<TSstIndex>::TPtr& ev) {
+            EmplaceSnapshot<TKeyLogoBlob>(Snapshot, std::move(ev->Get()->Snap));
             ContinueTraversal();
         }
 
@@ -537,11 +776,11 @@ namespace NKikimr {
             return TThis::PassAway();
         }
 
-        bool ValidateControlMessage(const TAck::TPtr& ev) const {
+        bool ValidateControlMessage(const typename TAck::TPtr& ev) const {
             return ev->Sender == Recipient && ev->Cookie == Cookie;
         }
 
-        void HandleAckWhileTraversing(TAck::TPtr& ev) {
+        void HandleAckWhileTraversing(typename TAck::TPtr& ev) {
             if (!ValidateControlMessage(ev)) {
                 return;
             }
@@ -554,7 +793,7 @@ namespace NKikimr {
             }
         }
 
-        void HandleAckWhileWaiting(TAck::TPtr& ev) {
+        void HandleAckWhileWaiting(typename TAck::TPtr& ev) {
             if (!ValidateControlMessage(ev)) {
                 return;
             }
@@ -581,7 +820,7 @@ namespace NKikimr {
             RequestSnapshot();
         }
 
-        void HandleAckTimeout(TEvAckTimeout::TPtr& ev) {
+        void HandleAckTimeout(typename TEvAckTimeout::TPtr& ev) {
             const TMonotonic now = TActivationContext::Monotonic();
             if (OutstandingSequence && AckDeadline <= now) {
                 return TThis::PassAway();
@@ -595,7 +834,7 @@ namespace NKikimr {
         STRICT_STFUNC(StateTraverse, {
             cFunc(TEvents::TSystem::Wakeup, HandleWakeup);
             cFunc(TEvents::TSystem::PoisonPill, PassAway);
-            hFunc(TEvTakeHullSnapshotResult, Handle);
+            hFunc(TEvTakeHullSnapshotResult<TSstIndex>, Handle);
             hFunc(TAck, HandleAckWhileTraversing);
             hFunc(TEvAckTimeout, HandleAckTimeout);
         })
@@ -614,7 +853,7 @@ namespace NKikimr {
         TLogoBlobIndexStatStreamActor(
                 const TIntrusivePtr<THullCtx>& hullCtx,
                 const TActorId& parentId,
-                TLogoBlobsSnapshot&& snapshot,
+                TLogoBlobsSnapshot<TSstIndex>&& snapshot,
                 TEvGetLogoBlobIndexStatRequest::TPtr& ev,
                 std::unique_ptr<TResponse> result)
             : HullCtx(hullCtx)
@@ -647,302 +886,37 @@ namespace NKikimr {
         TMonotonic AckDeadline = TMonotonic::Max();
     };
 
-    template <>
-    void TLevelIndexStatActor<TKeyLogoBlob, TMemRecLogoBlob>::PrepareStat(IOutputStream& str,
-                                                                          bool pretty) {
-        // aggregation class
-        struct TAggr {
-            TAggr(IOutputStream &str, bool pretty)
-                : Str(str)
-                , Pretty(pretty)
-            {}
-
-            void BeginKey(const TKeyLogoBlob&) {
-            }
-
-            void UpdateFreshRecord(const TMemRecLogoBlob& memRec, const TRope*,
-                    const TKeyLogoBlob& key, ui64) {
-                Update(key, memRec);
-            }
-
-            void UpdateLevelRecord(const TMemRecLogoBlob& memRec, const TDiskPart*,
-                    const TKeyLogoBlob& key, ui64,
-                    const TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>*) {
-                Update(key, memRec);
-            }
-
-            void FinishKey(const TKeyLogoBlob&) {
-            }
-
-            void Update(const TKeyLogoBlob& key, const TMemRecLogoBlob& memRec) {
-                Tablets.Update(key.LogoBlobID(), memRec);
-            }
-
-            void Finish() {
-                Tablets.Finish(Str, Pretty);
-            }
-
-            TAllTablets Tablets;
-            IOutputStream &Str;
-            bool Pretty;
-        };
-
-        SetAggregator(std::make_shared<TAggr>(str, pretty));
-    }
-
-    template <>
-    void TLevelIndexStatActor<TKeyLogoBlob, TMemRecLogoBlob,
-            TEvGetLogoBlobIndexStatRequest, TEvGetLogoBlobIndexStatResponse
-    >::PrepareStat(std::unique_ptr<TEvGetLogoBlobIndexStatResponse>& result) {
-        // aggregation class
-        struct TAggr {
-            TAggr(std::unique_ptr<TEvGetLogoBlobIndexStatResponse> &result)
-                : Result(result)
-            {}
-
-            void BeginKey(const TKeyLogoBlob&) {
-            }
-
-            void UpdateFreshRecord(const TMemRecLogoBlob& memRec, const TRope*,
-                    const TKeyLogoBlob& key, ui64) {
-                Update(key, memRec);
-            }
-
-            void UpdateLevelRecord(const TMemRecLogoBlob& memRec, const TDiskPart*,
-                    const TKeyLogoBlob& key, ui64,
-                    const TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>*) {
-                Update(key, memRec);
-            }
-
-            void FinishKey(const TKeyLogoBlob&) {
-            }
-
-            void Update(const TKeyLogoBlob& key, const TMemRecLogoBlob& memRec) {
-                Tablets.Update(key.LogoBlobID(), memRec);
-            }
-
-            void Finish() {
-                auto stat = Result->Record.mutable_stat();
-                Tablets.Finish(stat->mutable_tablets(), stat->mutable_channels());
-            }
-
-            TAllTablets Tablets;
-            std::unique_ptr<TEvGetLogoBlobIndexStatResponse> &Result;
-        };
-
-        SetAggregator(std::make_shared<TAggr>(result));
-    }
-
-    template <>
-    void TLevelIndexStatActor<TKeyBlock, TMemRecBlock>::PrepareStat(IOutputStream& str,
-                                                                    bool pretty) {
-        // aggregation class
-        struct TAggr {
-            TAggr(IOutputStream &str, bool pretty)
-                : Str(str)
-                , Pretty(pretty)
-            {}
-
-            void BeginKey(const TKeyBlock&) {
-            }
-
-            void UpdateFreshRecord(const TMemRecBlock& memRec, const TRope*,
-                    const TKeyBlock& key, ui64) {
-                Update(key, memRec);
-            }
-
-            void UpdateLevelRecord(const TMemRecBlock& memRec, const TDiskPart*,
-                    const TKeyBlock& key, ui64,
-                    const TLevelSegment<TKeyBlock, TMemRecBlock>*) {
-                Update(key, memRec);
-            }
-
-            void FinishKey(const TKeyBlock&) {
-            }
-
-            void Update(const TKeyBlock &key,
-                        const TMemRecBlock &memRec) {
-                TValue &v = Map[key.TabletId];
-                v.Number++;
-                v.BlockedGeneration = Max(v.BlockedGeneration, memRec.BlockedGeneration);
-            }
-
-            void Finish() {
-                // render output
-                HTML(Str) {
-                    DIV_CLASS("panel panel-info") {
-                        DIV_CLASS("panel-heading") {
-                            Str << "Per Tablet Blocks Statistics";
-                        }
-                        DIV_CLASS("panel-body") {
-                            TABLE_SORTABLE_CLASS ("table table-condensed") {
-                                TABLEHEAD() {
-                                    TABLER() {
-                                        TABLEH() {Str << "TabletId";}
-                                        TABLEH() {Str << "Records";}
-                                        TABLEH() {Str << "BlockedGeneration";}
-                                    }
-                                }
-                                TABLEBODY() {
-                                    for (const auto &x : Map) {
-                                        TABLER() {
-                                            const ui64 tabletId = x.first;
-                                            const TValue &val = x.second;
-                                            TABLED() {Str << tabletId;}
-                                            TABLED() {Str << val.Number;}
-                                            TABLED() {Str << val.BlockedGeneration;}
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            //BlockedGeneration
-            struct TValue {
-                ui64 Number = 0;
-                ui32 BlockedGeneration = 0;
-            };
-
-            using TMapType = TMap<ui64, TValue>; // TabletId -> TValue
-
-            TMapType Map;
-            IOutputStream &Str;
-            bool Pretty;
-        };
-
-
-        SetAggregator(std::make_shared<TAggr>(str, pretty));
-    }
-
-    template <>
-    void TLevelIndexStatActor<TKeyBarrier, TMemRecBarrier>::PrepareStat(IOutputStream& str,
-                                                                        bool pretty) {
-        // aggregation class
-        struct TAggr {
-            TAggr(IOutputStream &str, bool pretty)
-                : Str(str)
-                , Pretty(pretty)
-            {}
-
-            void BeginKey(const TKeyBarrier&) {
-            }
-
-            void UpdateFreshRecord(const TMemRecBarrier& memRec, const TRope*,
-                    const TKeyBarrier& key, ui64) {
-                Update(key, memRec);
-            }
-
-            void UpdateLevelRecord(const TMemRecBarrier& memRec, const TDiskPart*,
-                    const TKeyBarrier& key, ui64,
-                    const TLevelSegment<TKeyBarrier, TMemRecBarrier>*) {
-                Update(key, memRec);
-            }
-
-            void FinishKey(const TKeyBarrier&) {
-            }
-
-            void Update(const TKeyBarrier &key,
-                        const TMemRecBarrier &memRec) {
-                auto mapKey = TKey(key.TabletId, key.Channel, bool(key.Hard));
-                TValue &v = Map[mapKey];
-                v.Number++;
-                std::tuple<ui32, ui32> newVal(memRec.CollectGen, memRec.CollectStep);
-                std::tuple<ui32, ui32> curVal(v.CollectGen, v.CollectStep);
-                if (newVal > curVal) {
-                    v.CollectGen = memRec.CollectGen;
-                    v.CollectStep = memRec.CollectStep;
-                }
-            }
-
-            void Finish() {
-                // render output
-                HTML(Str) {
-                    DIV_CLASS("panel panel-info") {
-                        DIV_CLASS("panel-heading") {
-                            Str << "Per Tablet Blocks Statistics";
-                        }
-                        DIV_CLASS("panel-body") {
-                            TABLE_SORTABLE_CLASS ("table table-condensed") {
-                                TABLEHEAD() {
-                                    TABLER() {
-                                        TABLEH() {Str << "TabletId";}
-                                        TABLEH() {Str << "Channel";}
-                                        TABLEH() {Str << "Hard";}
-                                        TABLEH() {Str << "Records";}
-                                        TABLEH() {Str << "Last Seen Value (w/o quorum)";}
-                                    }
-                                }
-                                TABLEBODY() {
-                                    for (const auto &x : Map) {
-                                        TABLER() {
-                                            const TKey &mapKey = x.first;
-                                            const TValue &val = x.second;
-                                            TABLED() {Str << std::get<0>(mapKey);}
-                                            TABLED() {Str << std::get<1>(mapKey);}
-                                            TABLED() {Str << int(std::get<2>(mapKey));}
-                                            TABLED() {Str << val.Number;}
-                                            TABLED() {Str << val.CollectGen << ":"
-                                                          << val.CollectStep;}
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            //BlockedGeneration
-            struct TValue {
-                ui64 Number = 0;
-                ui32 CollectGen = 0;
-                ui32 CollectStep = 0;
-            };
-
-            using TBarrierKind = bool; // hard=true or soft=false
-            using TKey = std::tuple<ui64, ui32, TBarrierKind>;
-            using TMapType = TMap<TKey, TValue>; // TKey -> TValue
-
-            TMapType Map;
-            IOutputStream &Str;
-            bool Pretty;
-        };
-
-
-        SetAggregator(std::make_shared<TAggr>(str, pretty));
-    }
-
-    template <class TKey, class TMemRec, class TRequest, class TResponse>
+    template <class TKey, class TMemRec, class TSstIndex, class TRequest, class TResponse, class TSnapshot>
         requires CStatDb<TKey, TMemRec>
     IActor* CreateLevelIndexStatActorImpl(
             const TIntrusivePtr<THullCtx>& hullCtx,
             const TActorId& parentId,
-            TLevelIndexSnapshot<TKey, TMemRec>&& snapshot,
+            TSnapshot&& snapshot,
             typename TRequest::TPtr& ev,
             std::unique_ptr<TResponse> result)
     {
-        using TActor = TLevelIndexStatActor<TKey, TMemRec, TRequest, TResponse>;
+        using TActor = TLevelIndexStatActor<TKey, TMemRec, TSstIndex, TRequest, TResponse>;
         return new TActor(hullCtx, parentId, std::move(snapshot), ev, std::move(result));
     }
 
+    template <class TSstIndex>
     IActor* CreateLevelIndexStatActor(
             const TIntrusivePtr<THullCtx>& hullCtx,
             const TActorId& parentId,
-            TLogoBlobsSnapshot&& snapshot,
+            TLogoBlobsSnapshot<TSstIndex>&& snapshot,
             TEvBlobStorage::TEvVDbStat::TPtr& ev,
             std::unique_ptr<TEvBlobStorage::TEvVDbStatResult> result)
     {
         return CreateLevelIndexStatActorImpl<
             TKeyLogoBlob,
             TMemRecLogoBlob,
+            TSstIndex,
             TEvBlobStorage::TEvVDbStat,
             TEvBlobStorage::TEvVDbStatResult>(
             hullCtx, parentId, std::move(snapshot), ev, std::move(result));
     }
 
+    template <class TSstIndex>
     IActor* CreateLevelIndexStatActor(
             const TIntrusivePtr<THullCtx>& hullCtx,
             const TActorId& parentId,
@@ -953,11 +927,13 @@ namespace NKikimr {
         return CreateLevelIndexStatActorImpl<
             TKeyBlock,
             TMemRecBlock,
+            TSstIndex,
             TEvBlobStorage::TEvVDbStat,
             TEvBlobStorage::TEvVDbStatResult>(
             hullCtx, parentId, std::move(snapshot), ev, std::move(result));
     }
 
+    template <class TSstIndex>
     IActor* CreateLevelIndexStatActor(
             const TIntrusivePtr<THullCtx>& hullCtx,
             const TActorId& parentId,
@@ -968,28 +944,46 @@ namespace NKikimr {
         return CreateLevelIndexStatActorImpl<
             TKeyBarrier,
             TMemRecBarrier,
+            TSstIndex,
             TEvBlobStorage::TEvVDbStat,
             TEvBlobStorage::TEvVDbStatResult>(
             hullCtx, parentId, std::move(snapshot), ev, std::move(result));
     }
 
+    template <class TSstIndex>
     IActor* CreateLevelIndexStatActor(
             const TIntrusivePtr<THullCtx>& hullCtx,
             const TActorId& parentId,
-            TLogoBlobsSnapshot&& snapshot,
+            TLogoBlobsSnapshot<TSstIndex>&& snapshot,
             TEvGetLogoBlobIndexStatRequest::TPtr& ev,
             std::unique_ptr<TEvGetLogoBlobIndexStatResponse> result)
     {
         if (ev->Get()->Record.stream()) {
-            return new TLogoBlobIndexStatStreamActor(
+            return new TLogoBlobIndexStatStreamActor<TSstIndex>(
                 hullCtx, parentId, std::move(snapshot), ev, std::move(result));
         }
         return CreateLevelIndexStatActorImpl<
             TKeyLogoBlob,
             TMemRecLogoBlob,
+            TSstIndex,
             TEvGetLogoBlobIndexStatRequest,
             TEvGetLogoBlobIndexStatResponse>(
                 hullCtx, parentId, std::move(snapshot), ev, std::move(result));
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor* CreateLevelIndexStatActor<TSstIndex>(const TIntrusivePtr<THullCtx>&, const TActorId&, \
+        TLogoBlobsSnapshot<TSstIndex>&&, TEvBlobStorage::TEvVDbStat::TPtr&, \
+        std::unique_ptr<TEvBlobStorage::TEvVDbStatResult>); \
+    template IActor* CreateLevelIndexStatActor<TSstIndex>(const TIntrusivePtr<THullCtx>&, const TActorId&, \
+        TBlocksSnapshot&&, TEvBlobStorage::TEvVDbStat::TPtr&, std::unique_ptr<TEvBlobStorage::TEvVDbStatResult>); \
+    template IActor* CreateLevelIndexStatActor<TSstIndex>(const TIntrusivePtr<THullCtx>&, const TActorId&, \
+        TLevelIndexSnapshot<TKeyBarrier, TMemRecBarrier>&&, TEvBlobStorage::TEvVDbStat::TPtr&, \
+        std::unique_ptr<TEvBlobStorage::TEvVDbStatResult>); \
+    template IActor* CreateLevelIndexStatActor<TSstIndex>(const TIntrusivePtr<THullCtx>&, const TActorId&, \
+        TLogoBlobsSnapshot<TSstIndex>&&, TEvGetLogoBlobIndexStatRequest::TPtr&, \
+        std::unique_ptr<TEvGetLogoBlobIndexStatResponse>);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

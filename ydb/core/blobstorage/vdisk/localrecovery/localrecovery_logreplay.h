@@ -19,6 +19,7 @@ namespace NKikimr {
     struct TSyncerData;
     struct THullCtx;
     class TVDiskContext;
+    template <class TSstIndex>
     class THullDbRecovery;
     class TPDiskCtx;
     class TLocalRecoveryInfo;
@@ -26,6 +27,7 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLocalRecoveryContext
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     class TLocalRecoveryContext {
     public:
         TIntrusivePtr<TVDiskContext> VCtx;
@@ -34,7 +36,7 @@ namespace NKikimr {
         TIntrusivePtr<THullCtx> HullCtx;
 
         TIntrusivePtr<TLocalRecoveryInfo> RecovInfo;
-        std::shared_ptr<THullDbRecovery> HullDbRecovery; // for applying recovery log
+        std::shared_ptr<THullDbRecovery<TSstIndex>> HullDbRecovery; // for applying recovery log
         TIntrusivePtr<NSyncLog::TSyncLogRecovery> SyncLogRecovery;
         std::shared_ptr<NHuge::THullHugeKeeperPersState> RepairedHuge;
         TIntrusivePtr<TSyncerData> SyncerData;
@@ -68,6 +70,7 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // CreateRecoveryLogReplayer
     ////////////////////////////////////////////////////////////////////////////
-    IActor* CreateRecoveryLogReplayer(TActorId parentId, std::shared_ptr<TLocalRecoveryContext> locRecCtx);
+    template <class TSstIndex>
+    IActor* CreateRecoveryLogReplayer(TActorId parentId, std::shared_ptr<TLocalRecoveryContext<TSstIndex>> locRecCtx);
 
 } // NKikimr

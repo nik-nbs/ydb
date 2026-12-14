@@ -21,6 +21,7 @@ SRCS(
     hulldb_bulksstloaded.h
     hulldb_bulksstmngr.cpp
     hulldb_bulksstmngr.h
+    hullds_fwd.h
     hullds_idx.cpp
     hullds_idx.h
     hullds_idxsnap.cpp
@@ -31,6 +32,7 @@ SRCS(
     hullds_sst.h
     hullds_sst_indexhigh.cpp
     hullds_sst_indexhigh.h
+    hullds_sst_index_forms.h
     hullds_sst_it.h
     hullds_sst_packed.cpp
     hullds_sst_packed.h

@@ -12,7 +12,7 @@
 
 namespace NKikimr {
 
-    template<typename TKey, typename TMemRec, typename TIterator>
+    template<typename TKey, typename TMemRec, typename TSstIndex, typename TIterator>
     class THullCompactionWorker {
         static constexpr bool LogoBlobs = std::is_same_v<TKey, TKeyLogoBlob>;
 
@@ -21,19 +21,19 @@ namespace NKikimr {
         ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
         // handoff map
-        using THandoffMap = NKikimr::THandoffMap<TKey, TMemRec>;
+        using THandoffMap = NKikimr::THandoffMap<TKey, TMemRec, TSstIndex>;
         using THandoffMapPtr = TIntrusivePtr<THandoffMap>;
 
         // compaction record merger
         using TCompactRecordMerger = NKikimr::TCompactRecordMerger<TKey, TMemRec>;
 
         // level segment
-        using TLevelSegment = NKikimr::TLevelSegment<TKey, TMemRec>;
+        using TLevelSegment = NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>;
         using TWriter = typename TLevelSegment::TWriter;
 
         // level index
-        using TLevelIndex = NKikimr::TLevelIndex<TKey, TMemRec>;
-        using TLevelIndexSnapshot = NKikimr::TLevelIndexSnapshot<TKey, TMemRec>;
+        using TLevelIndex = NKikimr::TLevelIndex<TKey, TMemRec, TSstIndex>;
+        using TLevelIndexSnapshot = NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>;
 
         ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
         // DEFERRED ITEM QUEUE PROCESSOR

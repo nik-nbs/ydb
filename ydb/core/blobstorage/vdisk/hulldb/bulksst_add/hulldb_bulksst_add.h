@@ -8,6 +8,7 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////////
     // TAddBulkSstEssence
     ////////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     struct TAddBulkSstEssence {
 
         // TSstAndRecsNum -- Sst + RecordsNumber
@@ -28,7 +29,7 @@ namespace NKikimr {
             }
         };
 
-        using TLogoBlobsAddition = TSstAndRecsNum<TLogoBlobsSst>;
+        using TLogoBlobsAddition = TSstAndRecsNum<TLogoBlobsSst<TSstIndex>>;
         using TBlocksAddition = TSstAndRecsNum<TBlocksSst>;
         using TBarriersAddition = TSstAndRecsNum<TBarriersSst>;
 
@@ -44,7 +45,7 @@ namespace NKikimr {
         TAddBulkSstEssence &operator =(TAddBulkSstEssence &&) = default;
         TAddBulkSstEssence(const TAddBulkSstEssence &) = delete;
         TAddBulkSstEssence &operator =(const TAddBulkSstEssence &) = delete;
-        TAddBulkSstEssence(TLogoBlobsSstPtr &&oneLogoBlobsSst, ui32 oneLogoBlobsSstRecsNum) {
+        TAddBulkSstEssence(TLogoBlobsSstPtr<TSstIndex> &&oneLogoBlobsSst, ui32 oneLogoBlobsSstRecsNum) {
             LogoBlobsAdditions.emplace_back(std::move(oneLogoBlobsSst), oneLogoBlobsSstRecsNum);
         }
 
@@ -56,7 +57,14 @@ namespace NKikimr {
         // FIXME: temporary method, get rid of explicit sending this message to THullActor
         // and remove this method
         template <class TKey, class TMemRec>
-        TSstAndRecsNum<TLevelSegment<TKey, TMemRec>> EnsureOnlyOneSst() const;
+        TSstAndRecsNum<TLevelSegment<TKey, TMemRec, TSstIndex>> EnsureOnlyOneSst() const {
+            if constexpr (std::is_same_v<TKey, TKeyLogoBlob>) {
+                Y_ABORT_UNLESS(BlocksAdditions.empty() && BarriersAdditions.empty() && LogoBlobsAdditions.size() == 1);
+                return LogoBlobsAdditions.at(0);
+            } else {
+                Y_ABORT("Must not be called");
+            }
+        }
 
         void Replace(TVector<TLogoBlobsAddition> &&vec) {
             LogoBlobsAdditions = std::move(vec);
@@ -90,44 +98,25 @@ namespace NKikimr {
         }
     };
 
-    template <>
-    inline TAddBulkSstEssence::TSstAndRecsNum<TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>>
-    TAddBulkSstEssence::EnsureOnlyOneSst<TKeyLogoBlob, TMemRecLogoBlob>() const {
-        Y_ABORT_UNLESS(BlocksAdditions.empty() && BarriersAdditions.empty() && LogoBlobsAdditions.size() == 1);
-        const auto &addition = LogoBlobsAdditions.at(0);
-        return addition;
-    }
-
-    template <>
-    inline TAddBulkSstEssence::TSstAndRecsNum<TLevelSegment<TKeyBlock, TMemRecBlock>>
-    TAddBulkSstEssence::EnsureOnlyOneSst<TKeyBlock, TMemRecBlock>() const {
-        Y_ABORT("Must not be called");
-    }
-
-    template <>
-    inline TAddBulkSstEssence::TSstAndRecsNum<TLevelSegment<TKeyBarrier, TMemRecBarrier>>
-    TAddBulkSstEssence::EnsureOnlyOneSst<TKeyBarrier, TMemRecBarrier>() const {
-        Y_ABORT("Must not be called");
-    }
-
     ////////////////////////////////////////////////////////////////////////////////
     // TEvAddBulkSst
     // Atomically add already built SSTables to the Hull Database
     ////////////////////////////////////////////////////////////////////////////////
-    struct TEvAddBulkSst : public TEventLocal<TEvAddBulkSst, TEvBlobStorage::EvAddBulkSst> {
+    template <class TSstIndex>
+    struct TEvAddBulkSst : public TEventLocal<TEvAddBulkSst<TSstIndex>, TEvBlobStorage::EvAddBulkSst> {
         // unused chunks left after building SSTables
         TVector<ui32> ReservedChunks;
         // vector of chunk ID's to commit into pdisk
         TVector<ui32> ChunksToCommit;
         // SSTables to add
-        TAddBulkSstEssence Essence;
+        TAddBulkSstEssence<TSstIndex> Essence;
         // actor ID to notify after commit
         TActorId NotifyId;
 
         TEvAddBulkSst() = default;
 
         TEvAddBulkSst(TVector<ui32>&& reservedChunks, TVector<ui32>&& chunksToCommit,
-                TLogoBlobsSstPtr &&oneLogoBlobsSst, ui32 oneLogoBlobsSstRecsNum);
+                TLogoBlobsSstPtr<TSstIndex> &&oneLogoBlobsSst, ui32 oneLogoBlobsSstRecsNum);
 
         // returns message for writing to recovery log and and fill in commitRecord
         TString Serialize(NPDisk::TCommitRecord &commitRecord);

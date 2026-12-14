@@ -2,6 +2,7 @@
 #include <ydb/core/blobstorage/vdisk/common/vdisk_pdiskctx.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/base/blobstorage_hullsatisfactionrank.h>
 #include <ydb/core/blobstorage/vdisk/hullop/blobstorage_hull.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/control/lib/immediate_control_board_impl.h>
 #include <ydb/core/retro_tracing_impl/spans/lazy_retro_span.h>
 #include <ydb/core/util/queue_inplace.h>
@@ -410,11 +411,12 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////
     // TOverloadHandler
     ///////////////////////////////////////////////////////////////////////////////////////////////////
-    TOverloadHandler::TOverloadHandler(
+    template <class TSstIndex>
+    TOverloadHandler<TSstIndex>::TOverloadHandler(
             const TIntrusivePtr<TVDiskConfig> &vcfg,
             const TIntrusivePtr<TVDiskContext> &vctx,
             const TPDiskCtxPtr &pdiskCtx,
-            std::shared_ptr<THull> hull,
+            std::shared_ptr<THull<TSstIndex>> hull,
             NMonGroup::TSkeletonOverloadGroup &&mon,
             TVMovedPatchHandler &&vMovedPatch,
             TVPatchStartHandler &&vPatchStart,
@@ -429,9 +431,11 @@ namespace NKikimr {
         , ThrottlingController(new TThrottlingController(vcfg, Mon, pdiskCtx))
     {}
 
-    TOverloadHandler::~TOverloadHandler() {}
+    template <class TSstIndex>
+    TOverloadHandler<TSstIndex>::~TOverloadHandler() {}
 
-    void TOverloadHandler::ActualizeWeights(const TActorContext &ctx, ui32 mask, bool actualizeLevels) {
+    template <class TSstIndex>
+    void TOverloadHandler<TSstIndex>::ActualizeWeights(const TActorContext &ctx, ui32 mask, bool actualizeLevels) {
         // Manage PDisk scheduler weights
         const ui32 f = ui32(EHullDbType::First);
         const ui32 m = ui32(EHullDbType::Max);
@@ -456,7 +460,8 @@ namespace NKikimr {
         Mon.LevelSatisfactionRankPercent() = (DynamicPDiskWeightsManager->GetLevelRank() * 100u).ToUi64();
     }
 
-    bool TOverloadHandler::ProcessPostponedEvents(const TActorContext &ctx, int batchSize, bool actualizeLevels) {
+    template <class TSstIndex>
+    bool TOverloadHandler<TSstIndex>::ProcessPostponedEvents(const TActorContext &ctx, int batchSize, bool actualizeLevels) {
         ActualizeWeights(ctx, AllEHullDbTypes, actualizeLevels);
 
         if (DynamicPDiskWeightsManager->StopPuts()) {
@@ -519,7 +524,8 @@ namespace NKikimr {
         return proceedFurther;
     }
 
-    void TOverloadHandler::ToWhiteboard(const TOverloadHandler *this_, NKikimrWhiteboard::TVDiskSatisfactionRank &v) {
+    template <class TSstIndex>
+    void TOverloadHandler<TSstIndex>::ToWhiteboard(const TOverloadHandler *this_, NKikimrWhiteboard::TVDiskSatisfactionRank &v) {
         if (this_) {
             this_->DynamicPDiskWeightsManager->ToWhiteboard(v);
         } else {
@@ -527,40 +533,48 @@ namespace NKikimr {
         }
     }
 
-    ui32 TOverloadHandler::GetIntegralRankPercent() const {
+    template <class TSstIndex>
+    ui32 TOverloadHandler<TSstIndex>::GetIntegralRankPercent() const {
         Y_DEBUG_ABORT_UNLESS(DynamicPDiskWeightsManager);
         ui32 integralRankPercent = ((DynamicPDiskWeightsManager->GetFreshRank()
                     + DynamicPDiskWeightsManager->GetLevelRank()) * 100u).ToUi64();
         return integralRankPercent;
     }
 
-    void TOverloadHandler::Feedback(const NPDisk::TEvConfigureSchedulerResult &res, const TActorContext &ctx) {
+    template <class TSstIndex>
+    void TOverloadHandler<TSstIndex>::Feedback(const NPDisk::TEvConfigureSchedulerResult &res, const TActorContext &ctx) {
         DynamicPDiskWeightsManager->Feedback(res, ctx);
     }
 
-    void TOverloadHandler::RenderHtml(IOutputStream &str) {
+    template <class TSstIndex>
+    void TOverloadHandler<TSstIndex>::RenderHtml(IOutputStream &str) {
         DynamicPDiskWeightsManager->RenderHtml(str);
         ThrottlingController->RenderHtml(str);
     }
 
-    void TOverloadHandler::OnKickEmergencyPutQueue() {
+    template <class TSstIndex>
+    void TOverloadHandler<TSstIndex>::OnKickEmergencyPutQueue() {
         KickInFlight = false;
     }
 
-    void TOverloadHandler::SetLogChunkCount(ui32 logChunkCount) {
+    template <class TSstIndex>
+    void TOverloadHandler<TSstIndex>::SetLogChunkCount(ui32 logChunkCount) {
         LogChunkCount = logChunkCount;
     }
 
-    bool TOverloadHandler::IsThrottling() const {
+    template <class TSstIndex>
+    bool TOverloadHandler<TSstIndex>::IsThrottling() const {
         return ThrottlingController->IsThrottling();
     }
 
-    ui32 TOverloadHandler::GetThrottlingRate() const {
+    template <class TSstIndex>
+    ui32 TOverloadHandler<TSstIndex>::GetThrottlingRate() const {
         return ThrottlingController->GetThrottlingRate();
     }
 
+    template <class TSstIndex>
     template <class TEv>
-    inline bool TOverloadHandler::PostponeEvent(TAutoPtr<TEventHandle<TEv>> &ev) {
+    inline bool TOverloadHandler<TSstIndex>::PostponeEvent(TAutoPtr<TEventHandle<TEv>> &ev) {
         if (DynamicPDiskWeightsManager->StopPuts() ||
             ThrottlingController->IsThrottling() ||
             !EmergencyQueue->Empty())
@@ -572,9 +586,13 @@ namespace NKikimr {
         }
     }
 
-    template bool TOverloadHandler::PostponeEvent(TEvBlobStorage::TEvVMovedPatch::TPtr &ev);
-    template bool TOverloadHandler::PostponeEvent(TEvBlobStorage::TEvVPatchStart::TPtr &ev);
-    template bool TOverloadHandler::PostponeEvent(TEvBlobStorage::TEvVPut::TPtr &ev);
-    template bool TOverloadHandler::PostponeEvent(TEvBlobStorage::TEvVMultiPut::TPtr &ev);
+#define INSTANTIATE(TSstIndex) \
+    template class TOverloadHandler<TSstIndex>; \
+    template bool TOverloadHandler<TSstIndex>::PostponeEvent(TEvBlobStorage::TEvVMovedPatch::TPtr &ev); \
+    template bool TOverloadHandler<TSstIndex>::PostponeEvent(TEvBlobStorage::TEvVPatchStart::TPtr &ev); \
+    template bool TOverloadHandler<TSstIndex>::PostponeEvent(TEvBlobStorage::TEvVPut::TPtr &ev); \
+    template bool TOverloadHandler<TSstIndex>::PostponeEvent(TEvBlobStorage::TEvVMultiPut::TPtr &ev);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

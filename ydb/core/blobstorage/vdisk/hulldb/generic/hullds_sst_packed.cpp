@@ -93,7 +93,7 @@ namespace NKikimr {
         TColumn& col = Columns[C];
         col.Base = Dicts.size();
         col.BitBase = stream.Size();
-        col.Width = std::bit_width(dict.size() - 1);
+        col.Width = dict.empty() ? 0 : std::bit_width(dict.size() - 1); // an SST is empty until loaded
         Dicts.insert(Dicts.end(), dict.begin(), dict.end());
         for (const TRec& rec : linearIndex) {
             stream.Append(LowerBound(dict.begin(), dict.end(), ValueOf<C>(rec)) - dict.begin(), col.Width);

@@ -274,6 +274,8 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // REPL ACTOR CREATOR
     ////////////////////////////////////////////////////////////////////////////
+    // TSstIndex is the form of the VDisk, whose THullDs<TSstIndex> replCtx holds
+    template <class TSstIndex>
     IActor* CreateReplActor(std::shared_ptr<TReplCtx> &replCtx);
 
     IActor *CreateReplMonRequestHandler(TActorId skeletonId, TVDiskIdShort vdiskId,

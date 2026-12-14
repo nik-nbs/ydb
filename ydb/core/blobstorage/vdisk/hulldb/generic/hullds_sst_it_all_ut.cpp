@@ -296,12 +296,16 @@ namespace NKikimr {
 
     Y_UNIT_TEST_SUITE(TBlobStorageHullSstIndexForms) {
 
-        using namespace NBlobStorageHullSstItHelpers;
-        using TMemIterator = TLogoBlobSst::TMemIterator;
-        using TRecs = TTrackableVector<TLogoBlobSst::TRec>;
-        constexpr auto TwoLevel = ESstIndexFormPolicy::TwoLevel;
-        constexpr auto Packed = ESstIndexFormPolicy::Packed;
-        constexpr std::initializer_list<ESstIndexFormPolicy> AllForms = {TwoLevel, Packed};
+        template <class TSstIndex>
+        using TLogoBlobsSst = TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
+        using TRecs = TTrackableVector<TIndexRecord<TKeyLogoBlob, TMemRecLogoBlob>>;
+
+        // calls f.template operator()<TSstIndex>() for every LogoBlob SST index form
+        template <class TFunc>
+        void ForEachForm(TFunc&& f) {
+            f.template operator()<TTwoLevelLogoBlobSstIndex>();
+            f.template operator()<TPackedLogoBlobSstIndex>();
+        }
 
         // Group boundaries vary generation, channel and tablet; steps have gaps within each group.
         TRecs MakeRecords(TTestContexts& ctxs, ui32 count, ui32 recordsPerGroup) {
@@ -317,9 +321,10 @@ namespace NKikimr {
             return recs;
         }
 
-        TString Walk(const TLogoBlobSst& sst, bool forward) {
+        template <class TSstIndex>
+        TString Walk(const TLogoBlobsSst<TSstIndex>& sst, bool forward) {
             TStringStream str;
-            TMemIterator it(&sst);
+            typename TLogoBlobsSst<TSstIndex>::TMemIterator it(&sst);
             forward ? it.SeekToFirst() : it.SeekToLast();
             while (it.Valid()) {
                 str << it.GetCurKey().ToString() << ":" << it.GetMemRec().DataSize() << " ";
@@ -331,14 +336,14 @@ namespace NKikimr {
         Y_UNIT_TEST(LoadsInEveryForm) {
             TTestContexts ctxs;
             const TRecs recs = MakeRecords(ctxs, 100, 100);
-            for (auto kind : AllForms) {
-                ctxs.GetVCtx()->SstIndexFormPolicy = kind;
-                TLogoBlobSstPtr sst(new TLogoBlobSst(ctxs.GetVCtx()));
+            ForEachForm([&]<class TSstIndex>() {
+                using TSst = TLogoBlobsSst<TSstIndex>;
+                TIntrusivePtr<TSst> sst(new TSst(ctxs.GetVCtx()));
                 sst->LoadLinearIndex(TRecs(recs));
                 UNIT_ASSERT_VALUES_EQUAL(sst->Elements(), 100);
                 UNIT_ASSERT(sst->IsLoaded());
-            }
-            UNIT_ASSERT(!TLogoBlobSst(ctxs.GetVCtx()).IsLoaded());
+                UNIT_ASSERT(!TSst(ctxs.GetVCtx()).IsLoaded());
+            });
         }
 
         Y_UNIT_TEST(OtherKeysAlwaysUseFlat) {
@@ -360,11 +365,11 @@ namespace NKikimr {
             // One group, groups crossing packed-frame boundaries, and one record per group.
             for (ui32 recordsPerGroup : {300u, 37u, 1u}) {
                 const TRecs recs = MakeRecords(ctxs, 300, recordsPerGroup);
-                ctxs.GetVCtx()->SstIndexFormPolicy = TwoLevel;
-                TLogoBlobSstPtr a(new TLogoBlobSst(ctxs.GetVCtx()));
+                using TTwoLevelSst = TLogoBlobsSst<TTwoLevelLogoBlobSstIndex>;
+                using TPackedSst = TLogoBlobsSst<TPackedLogoBlobSstIndex>;
+                TIntrusivePtr<TTwoLevelSst> a(new TTwoLevelSst(ctxs.GetVCtx()));
                 a->LoadLinearIndex(TRecs(recs));
-                ctxs.GetVCtx()->SstIndexFormPolicy = Packed;
-                TLogoBlobSstPtr b(new TLogoBlobSst(ctxs.GetVCtx()));
+                TIntrusivePtr<TPackedSst> b(new TPackedSst(ctxs.GetVCtx()));
                 b->LoadLinearIndex(TRecs(recs));
 
                 UNIT_ASSERT_VALUES_EQUAL(Walk(*a, true), Walk(*b, true));
@@ -372,7 +377,7 @@ namespace NKikimr {
                 UNIT_ASSERT_VALUES_EQUAL(a->FirstKey().ToString(), b->FirstKey().ToString());
                 UNIT_ASSERT_VALUES_EQUAL(a->LastKey().ToString(), b->LastKey().ToString());
 
-                auto checkRecord = [](const TMemIterator& it, const TLogoBlobSst::TRec& expected) {
+                auto checkRecord = [](const auto& it, const TIndexRecord<TKeyLogoBlob, TMemRecLogoBlob>& expected) {
                     UNIT_ASSERT(it.Valid());
                     UNIT_ASSERT(it.GetCurKey() == expected.GetKey());
                     const auto actualMemRec = it.GetMemRec();
@@ -381,8 +386,8 @@ namespace NKikimr {
                 };
                 auto checkSeek = [&](const TKeyLogoBlob& key) {
                     auto expected = std::lower_bound(recs.begin(), recs.end(), key);
-                    TMemIterator ia(a.Get());
-                    TMemIterator ib(b.Get());
+                    typename TTwoLevelSst::TMemIterator ia(a.Get());
+                    typename TPackedSst::TMemIterator ib(b.Get());
                     ia.Seek(key);
                     ib.Seek(key);
                     UNIT_ASSERT_VALUES_EQUAL(ia.Valid(), expected != recs.end());
@@ -418,8 +423,10 @@ namespace NKikimr {
 
         Y_UNIT_TEST(IteratorEqualityAndCopy) {
             TTestContexts ctxs;
-            for (auto kind : AllForms) {
-                ctxs.GetVCtx()->SstIndexFormPolicy = kind;
+            ForEachForm([&]<class TSstIndex>() {
+                using TLogoBlobSst = TLogoBlobsSst<TSstIndex>;
+                using TLogoBlobSstPtr = TIntrusivePtr<TLogoBlobSst>;
+                using TMemIterator = typename TLogoBlobSst::TMemIterator;
                 TLogoBlobSstPtr sst(new TLogoBlobSst(ctxs.GetVCtx()));
                 sst->LoadLinearIndex(MakeRecords(ctxs, 50, 1));
                 TMemIterator a(sst.Get());
@@ -442,14 +449,16 @@ namespace NKikimr {
                 c.Seek(a.GetCurKey());
                 UNIT_ASSERT(a == c);
                 UNIT_ASSERT(!TMemIterator().Valid());
-            }
+            });
         }
 
         // the states other than "at a record" that callers rely on, in every form
         Y_UNIT_TEST(IteratorEdgeStates) {
             TTestContexts ctxs;
-            for (auto kind : AllForms) {
-                ctxs.GetVCtx()->SstIndexFormPolicy = kind;
+            ForEachForm([&]<class TSstIndex>() {
+                using TLogoBlobSst = TLogoBlobsSst<TSstIndex>;
+                using TLogoBlobSstPtr = TIntrusivePtr<TLogoBlobSst>;
+                using TMemIterator = typename TLogoBlobSst::TMemIterator;
                 TRecs recs = MakeRecords(ctxs, 130, 1);
                 const TString first = recs.front().GetKey().ToString();
                 const TString last = recs.back().GetKey().ToString();
@@ -481,13 +490,15 @@ namespace NKikimr {
                 copy.Next();
                 UNIT_ASSERT_VALUES_EQUAL(it.GetCurKey().ToString(), first);
                 UNIT_ASSERT(copy.Valid() && copy.GetCurKey().ToString() != first);
-            }
+            });
         }
 
         Y_UNIT_TEST(EmptyIndexInEveryForm) {
             TTestContexts ctxs;
-            for (auto kind : AllForms) {
-                ctxs.GetVCtx()->SstIndexFormPolicy = kind;
+            ForEachForm([&]<class TSstIndex>() {
+                using TLogoBlobSst = TLogoBlobsSst<TSstIndex>;
+                using TLogoBlobSstPtr = TIntrusivePtr<TLogoBlobSst>;
+                using TMemIterator = typename TLogoBlobSst::TMemIterator;
                 TLogoBlobSstPtr sst(new TLogoBlobSst(ctxs.GetVCtx()));
                 sst->LoadLinearIndex(TRecs(TMemoryConsumer(ctxs.GetVCtx()->SstIndex)));
                 UNIT_ASSERT(!sst->IsLoaded());
@@ -496,13 +507,14 @@ namespace NKikimr {
                 UNIT_ASSERT(!it.Valid());
                 it.Seek(TLogoBlobID(1, 1, 1, 0, 0, 0));
                 UNIT_ASSERT(!it.Valid());
-            }
+            });
         }
 
         Y_UNIT_TEST(SaveLinearIndexRoundTripsEveryForm) {
             TTestContexts ctxs;
-            for (auto kind : AllForms) {
-                ctxs.GetVCtx()->SstIndexFormPolicy = kind;
+            ForEachForm([&]<class TSstIndex>() {
+                using TLogoBlobSst = TLogoBlobsSst<TSstIndex>;
+                using TLogoBlobSstPtr = TIntrusivePtr<TLogoBlobSst>;
                 for (ui32 recordsPerGroup : {200u, 37u, 1u}) {
                     TRecs recs = MakeRecords(ctxs, 200, recordsPerGroup);
                     TLogoBlobSstPtr sst(new TLogoBlobSst(ctxs.GetVCtx()));
@@ -515,7 +527,7 @@ namespace NKikimr {
                         UNIT_ASSERT_VALUES_EQUAL(saved[i].GetMemRec().DataSize(), recs[i].GetMemRec().DataSize());
                     }
                 }
-            }
+            });
         }
     }
 

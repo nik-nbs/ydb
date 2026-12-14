@@ -22,7 +22,8 @@ namespace NKikimr {
         const TActorId LoggerId;
         const TActorId LogCutterId;
         const TActorId SyncLogId;
-        const TIntrusivePtr<TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob>> LevelIndexLogoBlob;
+        // the LogoBlob SST index form is a parameter of the VDisk, not of the syncer
+        const TIntrusivePtr<TLevelIndexBase> LevelIndexLogoBlob;
         const TIntrusivePtr<TLevelIndex<TKeyBlock, TMemRecBlock>> LevelIndexBlock;
         const TIntrusivePtr<TLevelIndex<TKeyBarrier, TMemRecBarrier>> LevelIndexBarrier;
         const TIntrusivePtr<TVDiskConfig> Config;
@@ -37,7 +38,7 @@ namespace NKikimr {
                 const TActorId &loggerId,
                 const TActorId &logCutterId,
                 const TActorId &syncLogId,
-                TIntrusivePtr<TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob>> levelIndexLogoBlob,
+                TIntrusivePtr<TLevelIndexBase> levelIndexLogoBlob,
                 TIntrusivePtr<TLevelIndex<TKeyBlock, TMemRecBlock>> levelIndexBlock,
                 TIntrusivePtr<TLevelIndex<TKeyBarrier, TMemRecBarrier>> levelIndexBarrier,
                 TIntrusivePtr<TVDiskConfig> config,

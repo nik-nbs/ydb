@@ -845,7 +845,7 @@ Y_UNIT_TEST_SUITE(Donor) {
             IActor *actor = env.Runtime->GetActor(ev->GetRecipientRewrite());
             if (blobId == vdiskLogoBlobId &&
                     ev->Recipient == donorActorId &&
-                    (!actor || !TypeName(*actor).EndsWith("::TSkeleton")) &&
+                    (!actor || !TypeName(*actor).Contains("::TSkeleton<")) &&
                     msg->Record.GetHandleClass() == handleClass) {
                 UNIT_ASSERT(!requestExist);
                 requestExist = true;

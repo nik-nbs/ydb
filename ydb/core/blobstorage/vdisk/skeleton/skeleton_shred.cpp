@@ -2,13 +2,23 @@
 #include <ydb/core/blobstorage/vdisk/common/vdisk_private_events.h>
 #include <ydb/core/blobstorage/vdisk/huge/blobstorage_hullhuge.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_idxsnap.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/blobstorage/vdisk/skeleton/blobstorage_takedbsnap.h>
 
 #define YDB_LOG_THIS_FILE_COMPONENT BS_SHRED
 
 namespace NKikimr {
 
-    class TSkeletonShredActor : public TActorBootstrapped<TSkeletonShredActor> {
+    template <class TSstIndex>
+    class TSkeletonShredActor : public TActorBootstrapped<TSkeletonShredActor<TSstIndex>> {
+        using TThis = TSkeletonShredActor<TSstIndex>;
+        using TActor = TActorBootstrapped<TThis>;
+        using TActor::Become;
+        using TActor::Send;
+        using TActor::SelfId;
+        using TActor::Schedule;
+        using TEvTakeHullSnapshotResult = ::NKikimr::TEvTakeHullSnapshotResult<TSstIndex>;
+
         const TActorId Sender;
         const ui64 Cookie;
         const ui64 ShredGeneration;
@@ -113,7 +123,7 @@ namespace NKikimr {
             }
         }
 
-        void Handle(TEvTakeHullSnapshotResult::TPtr ev) {
+        void Handle(typename TEvTakeHullSnapshotResult::TPtr ev) {
             YDB_LOG_DEBUG("TEvTakeHullSnapshotResult received",
                 {"marker", "BSSV08"},
                 {"VDiskLogPrefix", ShredCtx->VCtx->VDiskLogPrefix},
@@ -140,8 +150,8 @@ namespace NKikimr {
                 {"tablesToCompactBarriers", TablesToCompactBarriers});
         }
 
-        template<bool Blobs, typename TKey, typename TMemRec>
-        void Scan(const TIntrusivePtr<THullCtx>& hullCtx, TLevelIndexSnapshot<TKey, TMemRec>& snap,
+        template<bool Blobs, typename TKey, typename TMemRec, typename TDbIndex>
+        void Scan(const TIntrusivePtr<THullCtx>& hullCtx, TLevelIndexSnapshot<TKey, TMemRec, TDbIndex>& snap,
                 THashSet<ui64>& tablesToCompact) {
             auto scanHuge = [&](const TMemRec& memRec, const TDiskPart *outbound) {
                 if (memRec.GetType() == TBlobType::HugeBlob || memRec.GetType() == TBlobType::ManyHugeBlobs) {
@@ -168,7 +178,7 @@ namespace NKikimr {
             scanFresh(snap.FreshSnap.Dreg);
             scanFresh(snap.FreshSnap.Old);
 
-            typename TLevelSliceSnapshot<TKey, TMemRec>::TSstIterator sstIt(&snap.SliceSnap);
+            typename TLevelSliceSnapshot<TKey, TMemRec, TDbIndex>::TSstIterator sstIt(&snap.SliceSnap);
             for (sstIt.SeekToFirst(); sstIt.Valid(); sstIt.Next()) {
                 const auto& p = sstIt.Get();
                 const auto& seg = *p.SstPtr;
@@ -195,7 +205,7 @@ namespace NKikimr {
 
                 if constexpr (Blobs) {
                     const TDiskPart *outbound = seg.GetOutbound();
-                    typename TLevelSegment<TKey, TMemRec>::TMemIterator memIt(&seg);
+                    typename TLevelSegment<TKey, TMemRec, TDbIndex>::TMemIterator memIt(&seg);
                     for (memIt.SeekToFirst(); memIt.Valid(); memIt.Next()) {
                         scanHuge(memIt.GetMemRec(), outbound);
                     }
@@ -340,13 +350,13 @@ namespace NKikimr {
             Send(Sender, new NPDisk::TEvShredVDiskResult(ShredCtx->PDiskCtx->Dsk->Owner,
                 ShredCtx->PDiskCtx->Dsk->OwnerRound, ShredGeneration, Status, std::move(ErrorReason)), 0, Cookie);
             Send(ShredCtx->SkeletonId, new TEvents::TEvGone);
-            TActorBootstrapped::PassAway();
+            TActor::PassAway();
         }
 
         STRICT_STFUNC(StateFunc,
             cFunc(TEvBlobStorage::EvHugeShredNotifyResult, HandleHugeShredNotifyResult)
             hFunc(TEvListChunksResult, Handle)
-            hFunc(TEvTakeHullSnapshotResult, Handle)
+            hTemplFunc(TEvTakeHullSnapshotResult, Handle)
             cFunc(TEvBlobStorage::EvHullShredDefragResult, HandleHullShredDefragResult)
             hFunc(TEvCompactVDiskResult, Handle)
             hFunc(TEvNotifyChunksDeleted, Handle)
@@ -356,8 +366,14 @@ namespace NKikimr {
         )
     };
 
+    template <class TSstIndex>
     IActor *CreateSkeletonShredActor(NPDisk::TEvShredVDisk::TPtr ev, TShredCtxPtr shredCtx) {
-        return new TSkeletonShredActor(ev, std::move(shredCtx));
+        return new TSkeletonShredActor<TSstIndex>(ev, std::move(shredCtx));
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor *CreateSkeletonShredActor<TSstIndex>(NPDisk::TEvShredVDisk::TPtr ev, TShredCtxPtr shredCtx);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

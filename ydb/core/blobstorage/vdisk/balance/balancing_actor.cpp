@@ -4,6 +4,7 @@
 
 #include <ydb/core/blobstorage/vdisk/common/vdisk_queues.h>
 #include <ydb/core/blobstorage/vdisk/repl/blobstorage_replbroker.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 
 #define YDB_LOG_THIS_FILE_COMPONENT BS_VDISK_BALANCING
 
@@ -71,11 +72,21 @@ namespace NBalancing {
         {}
     };
 
-    class TBalancingActor : public TActorBootstrapped<TBalancingActor> {
+    template <class TSstIndex>
+    class TBalancingActor : public TActorBootstrapped<TBalancingActor<TSstIndex>> {
+        using TBase = TActorBootstrapped<TBalancingActor<TSstIndex>>;
+        using TThis = TBalancingActor;
+        using TBase::Send;
+        using TBase::SelfId;
+        using TBase::Become;
+        using TBase::Schedule;
+        using TBase::RegisterWithSameMailbox;
+
     private:
         std::shared_ptr<TBalancingCtx> Ctx;
         TIntrusivePtr<TBlobStorageGroupInfo> GInfo;
-        TLogoBlobsSnapshot::TForwardIterator It;
+        THullDsSnap<TSstIndex> Snap;
+        typename TLogoBlobsSnapshot<TSstIndex>::TForwardIterator It;
         TQueueActorMapPtr QueueActorMapPtr;
         THashSet<TVDiskID> ConnectedVDisks;
         THashSet<TVDiskID> GoodStatusVDisks;
@@ -396,7 +407,7 @@ namespace NBalancing {
             for (const auto& kv : *QueueActorMapPtr) {
                 Send(kv.second, new TEvents::TEvPoison);
             }
-            TActorBootstrapped::PassAway();
+            TBase::PassAway();
         }
 
         STRICT_STFUNC(StateFunc,
@@ -419,11 +430,11 @@ namespace NBalancing {
         );
 
     public:
-        TBalancingActor(std::shared_ptr<TBalancingCtx> &ctx)
-            : TActorBootstrapped<TBalancingActor>()
-            , Ctx(ctx)
+        TBalancingActor(std::shared_ptr<TBalancingCtx> &ctx, THullDsSnap<TSstIndex>&& snap)
+            : Ctx(ctx)
             , GInfo(ctx->GInfo)
-            , It(Ctx->Snap.HullCtx, &Ctx->Snap.LogoBlobsSnap)
+            , Snap(std::move(snap))
+            , It(Snap.HullCtx, &Snap.LogoBlobsSnap)
             , SendOnMainParts(Ctx->Cfg.BatchSize)
             , TryDeleteParts(Ctx->Cfg.BatchSize)
             , StartTime(TlsActivationContext->Now())
@@ -442,7 +453,13 @@ namespace NBalancing {
 
 } // NBalancing
 
-    IActor* CreateBalancingActor(std::shared_ptr<TBalancingCtx> ctx) {
-        return new NBalancing::TBalancingActor(ctx);
+    template <class TSstIndex>
+    IActor* CreateBalancingActor(std::shared_ptr<TBalancingCtx> ctx, THullDsSnap<TSstIndex> snap) {
+        return new NBalancing::TBalancingActor<TSstIndex>(ctx, std::move(snap));
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor* CreateBalancingActor<TSstIndex>(std::shared_ptr<TBalancingCtx> ctx, THullDsSnap<TSstIndex> snap);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 } // NKikimr

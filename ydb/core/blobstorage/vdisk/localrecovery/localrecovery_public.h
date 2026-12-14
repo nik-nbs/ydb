@@ -17,7 +17,7 @@ namespace NKikimr {
 
     class TVDiskContext;
     struct TSyncerData;
-    class THullDbRecovery;
+    struct THullDbRecoveryBase;
     struct TVDiskConfig;
     class TPDiskCtx;
     struct THullCtx;
@@ -43,7 +43,7 @@ namespace NKikimr {
         std::unique_ptr<NSyncLog::TSyncLogRepaired> RepairedSyncLog;
         std::shared_ptr<NHuge::THullHugeKeeperPersState> RepairedHuge;
         TIntrusivePtr<TSyncerData> SyncerData;
-        std::shared_ptr<THullDbRecovery> Uncond;
+        std::shared_ptr<THullDbRecoveryBase> Uncond; // THullDbRecovery<TSstIndex> of the recovering VDisk
         std::shared_ptr<TPDiskCtx> PDiskCtx;
         TIntrusivePtr<THullCtx> HullCtx;
         std::shared_ptr<THugeBlobCtx> HugeBlobCtx;
@@ -61,7 +61,7 @@ namespace NKikimr {
                              std::unique_ptr<NSyncLog::TSyncLogRepaired> repairedSyncLog,
                              std::shared_ptr<NHuge::THullHugeKeeperPersState> repairedHuge,
                              TIntrusivePtr<TSyncerData> syncerData,
-                             std::shared_ptr<THullDbRecovery> &&reparedHullDb,
+                             std::shared_ptr<THullDbRecoveryBase> &&reparedHullDb,
                              const TPDiskCtxPtr &pdiskCtx,
                              TIntrusivePtr<THullCtx> &hullCtx,
                              std::shared_ptr<THugeBlobCtx> &hugeBlobCtx,
@@ -79,6 +79,7 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // CreateDatabaseLocalRecoveryActor
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor* CreateDatabaseLocalRecoveryActor(
                 const TIntrusivePtr<TVDiskContext> &vctx,
                 const TIntrusivePtr<TVDiskConfig> &config,

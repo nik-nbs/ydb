@@ -2,6 +2,8 @@
 
 #include "defs.h"
 
+#include <functional>
+
 namespace NKikimr {
 
     ////////////////////////////////////////////////////////////////////////////
@@ -10,11 +12,11 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     class TVDiskContext;
     using TVDiskContextPtr = TIntrusivePtr<TVDiskContext>;
-    struct THullDs;
 
+    // getFirstLsnToKeep is called on the notifier's (that is, the skeleton's) mailbox
     IActor* CreateHullLogCutterNotifier(
             const TVDiskContextPtr &vctx,
             const TActorId &logCutterId,
-            TIntrusivePtr<THullDs> hullDs);
+            std::function<ui64()> getFirstLsnToKeep);
 
 } // NKikimr

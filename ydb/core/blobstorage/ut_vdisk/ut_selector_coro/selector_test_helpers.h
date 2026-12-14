@@ -19,6 +19,22 @@ using namespace NHullComp;
 constexpr ui32 ChunkSize = 128u << 20;
 constexpr ui32 LastLevel = 18;
 
+// The selector does not depend on the LogoBlob SST index form; these tests run with the two-level one.
+using TVDiskSstIndex = TTwoLevelLogoBlobSstIndex;
+
+template<class TKey, class TMemRec>
+struct TTestSstIndexTraits {
+    using TIndex = TDefaultSstIndex<TKey, TMemRec>;
+};
+
+template<>
+struct TTestSstIndexTraits<TKeyLogoBlob, TMemRecLogoBlob> {
+    using TIndex = TVDiskSstIndex;
+};
+
+template<class TKey, class TMemRec>
+using TTestSstIndex = typename TTestSstIndexTraits<TKey, TMemRec>::TIndex;
+
 struct TEnvironment {
     TAppData App{0, 0, 0, 0, TMap<TString, ui32>(), nullptr, nullptr, nullptr, nullptr};
     std::unique_ptr<TActorSystem> System;
@@ -52,16 +68,16 @@ struct TEnvironment {
     }
 };
 
-template<class TKey, class TMemRec>
+template<class TKey, class TMemRec, class TSstIndex = TTestSstIndex<TKey, TMemRec>>
 struct TInput {
-    using TSst = TLevelSegment<TKey, TMemRec>;
+    using TSst = TLevelSegment<TKey, TMemRec, TSstIndex>;
     using TSstPtr = TIntrusivePtr<TSst>;
 
     TTestContexts Ctx{ChunkSize};
     THullCtxPtr HullCtx = Ctx.GetHullCtx();
     std::shared_ptr<TRopeArena> Arena = std::make_shared<TRopeArena>(&TRopeArenaBackend::Allocate);
-    TIntrusivePtr<THullDs> Ds = MakeIntrusive<THullDs>(Ctx.GetHullCtx());
-    TIntrusivePtr<TLevelIndex<TKey, TMemRec>> Index;
+    TIntrusivePtr<THullDs<TVDiskSstIndex>> Ds = MakeIntrusive<THullDs<TVDiskSstIndex>>(Ctx.GetHullCtx());
+    TIntrusivePtr<TLevelIndex<TKey, TMemRec, TSstIndex>> Index;
     std::vector<TSstPtr> Ssts;
     TSelectorParams Params{TBoundariesConstPtr(new TBoundaries(ChunkSize, 8, 8, true)),
         1.0, TInstant::Zero(), {}};
@@ -71,7 +87,7 @@ struct TInput {
         : Ctx(ChunkSize, 2u << 20, ratioCalcBudget)
     {
         Ctx.GetVCtx()->ActorSystem = system;
-        Ds->LogoBlobs = MakeIntrusive<TLogoBlobsDs>(Ctx.GetLevelIndexSettings(), Arena);
+        Ds->LogoBlobs = MakeIntrusive<TLogoBlobsDs<TVDiskSstIndex>>(Ctx.GetLevelIndexSettings(), Arena);
         Ds->Blocks = MakeIntrusive<TBlocksDs>(Ctx.GetLevelIndexSettings(), Arena);
         Ds->Barriers = MakeIntrusive<TBarriersDs>(Ctx.GetLevelIndexSettings(), Arena);
         if constexpr (std::is_same_v<TKey, TKeyLogoBlob>) {

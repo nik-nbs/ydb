@@ -134,6 +134,7 @@ namespace NKikimr {
         void AddBulkFormedSst(ui64 firstLsn, ui64 lastLsn, const TDiskPart& entryPoint);
 
         // create actor which loads bulk-formed segments necessary for SyncLog recovery
+        template <class TSstIndex>
         IActor *CreateLoaderActor(TVDiskContextPtr vctx, TPDiskCtxPtr pdiskCtx, ui64 syncLogMaxLsnStored,
             const TActorId& localRecoveryActorId);
 

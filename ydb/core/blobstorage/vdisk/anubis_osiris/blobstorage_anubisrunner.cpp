@@ -1,5 +1,6 @@
 #include "blobstorage_anubisrunner.h"
 #include "blobstorage_anubis.h"
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/blobstorage/vdisk/common/vdisk_mon.h>
 #include <ydb/core/blobstorage/vdisk/common/vdisk_events.h>
 #include <ydb/core/blobstorage/groupinfo/blobstorage_groupinfo_sets.h>
@@ -145,6 +146,7 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     class TAnubisRunner : public TActorBootstrapped<TAnubisRunner> {
         std::shared_ptr<TAnubisCtx> AnubisCtx;
+        const TAnubisFactory AnubisFactory;
         TIntrusivePtr<TBlobStorageGroupInfo> GInfo;
         TQuorumForAnubisTracker QuorumTracker;
         TActiveActors ActiveActors;
@@ -196,7 +198,7 @@ namespace NKikimr {
 
         void RunAnubis(const TActorContext &ctx) {
             QuorumTracker.Clear();
-            AnubisId = ctx.Register(CreateAnubis(AnubisCtx->HullCtx, GInfo, ctx.SelfID, AnubisCtx->SkeletonId,
+            AnubisId = ctx.Register(AnubisFactory(AnubisCtx->HullCtx, GInfo, ctx.SelfID, AnubisCtx->SkeletonId,
                 AnubisCtx->ReplInterconnectChannel, AnubisCtx->AnubisOsirisMaxInFly));
             ActiveActors.Insert(AnubisId, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
         }
@@ -271,9 +273,11 @@ namespace NKikimr {
         }
 
         TAnubisRunner(const std::shared_ptr<TAnubisCtx> &anubisCtx,
-                      const TIntrusivePtr<TBlobStorageGroupInfo> &ginfo)
+                      const TIntrusivePtr<TBlobStorageGroupInfo> &ginfo,
+                      TAnubisFactory anubisFactory)
             : TActorBootstrapped<TAnubisRunner>()
             , AnubisCtx(anubisCtx)
+            , AnubisFactory(anubisFactory)
             , GInfo(ginfo)
             , QuorumTracker(AnubisCtx->HullCtx->VCtx->Top.get())
         {}
@@ -282,9 +286,16 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // ANUBIS RUNNER ACTOR CREATOR
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor* CreateAnubisRunner(const std::shared_ptr<TAnubisCtx> &anubisCtx,
                                const TIntrusivePtr<TBlobStorageGroupInfo> &ginfo) {
-        return new TAnubisRunner(anubisCtx, ginfo);
+        return new TAnubisRunner(anubisCtx, ginfo, &CreateAnubis<TSstIndex>);
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor* CreateAnubisRunner<TSstIndex>(const std::shared_ptr<TAnubisCtx>&, \
+        const TIntrusivePtr<TBlobStorageGroupInfo>&);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

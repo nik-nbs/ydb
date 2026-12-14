@@ -1,6 +1,7 @@
 #include "defrag_rewriter.h"
 #include <ydb/core/blobstorage/vdisk/scrub/restore_corrupted_blob_actor.h>
 #include <ydb/core/blobstorage/vdisk/skeleton/blobstorage_takedbsnap.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 
 #define YDB_LOG_THIS_FILE_COMPONENT NKikimrServices::BS_VDISK_DEFRAG
 
@@ -9,15 +10,17 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TDefragRewriter
     ////////////////////////////////////////////////////////////////////////////
-    class TDefragRewriter : public TActorBootstrapped<TDefragRewriter>
+    template <class TSstIndex>
+    class TDefragRewriter : public TActorBootstrapped<TDefragRewriter<TSstIndex>>
     {
         friend class TActorBootstrapped<TDefragRewriter>;
+        using TThis = TDefragRewriter;
 
         std::shared_ptr<TDefragCtx> DCtx;
         const TVDiskID SelfVDiskId;
         const TActorId NotifyId;
         // we can rewrite data while we are holding snapshot for data being read
-        std::optional<THullDsSnap> FullSnap;
+        std::optional<THullDsSnap<TSstIndex>> FullSnap;
         std::vector<TDefragRecord> Recs;
         size_t RecToReadIdx = 0;
         size_t RewrittenRecsCounter = 0;
@@ -60,7 +63,7 @@ namespace NKikimr {
 
         void Bootstrap(const TActorContext &ctx) {
             SendNextRead(ctx);
-            Become(&TThis::StateFunc);
+            this->Become(&TThis::StateFunc);
         }
 
         void SendNextRead(const TActorContext &ctx) {
@@ -68,16 +71,16 @@ namespace NKikimr {
                 ctx.Send(DCtx->SkeletonId, new TEvTakeHullSnapshot(false));
             } else {
                 ctx.Send(NotifyId, new TEvDefragRewritten(RewrittenRecsCounter, RewrittenBytes));
-                Die(ctx);
+                this->Die(ctx);
             }
         }
 
-        void Handle(TEvTakeHullSnapshotResult::TPtr ev, const TActorContext& ctx) {
+        void Handle(typename TEvTakeHullSnapshotResult<TSstIndex>::TPtr ev, const TActorContext& ctx) {
             FullSnap.emplace(std::move(ev->Get()->Snap));
             FullSnap->BlocksSnap.Destroy();
             FullSnap->BarriersSnap.Destroy();
 
-            TLogoBlobsSnapshot::TForwardIterator iter(FullSnap->HullCtx, &FullSnap->LogoBlobsSnap);
+            typename TLogoBlobsSnapshot<TSstIndex>::TForwardIterator iter(FullSnap->HullCtx, &FullSnap->LogoBlobsSnap);
             auto& rec = Recs[RecToReadIdx];
             const TLogoBlobID id = rec.LogoBlobId;
             TCheckLocationMerger merger(rec, DCtx->VCtx->Top->GType);
@@ -108,7 +111,7 @@ namespace NKikimr {
                     {"logoBlobId", rec.LogoBlobId},
                     {"oldDiskPart", rec.OldDiskPart});
                 const TBlobStorageGroupType gtype = DCtx->VCtx->Top->GType;
-                Send(DCtx->SkeletonId,
+                this->Send(DCtx->SkeletonId,
                      new TEvRestoreCorruptedBlob(
                         ctx.Now() + TDuration::Minutes(2),
                         {TEvRestoreCorruptedBlob::TItem(
@@ -172,7 +175,7 @@ namespace NKikimr {
                 SelfVDiskId, true, nullptr, TInstant::Max(), NKikimrBlobStorage::EPutHandleClass::AsyncBlob,
                 DCtx->VCfg->BlobHeaderMode == EBlobHeaderMode::XXH3_64BIT_HEADER, TWriteSource::DefragRewrite);
             writeEvent->RewriteBlob = true;
-            TEventsQuoter::QuoteMessage(DCtx->Throttler, std::make_unique<IEventHandle>(DCtx->SkeletonId, SelfId(), writeEvent.release()),
+            TEventsQuoter::QuoteMessage(DCtx->Throttler, std::make_unique<IEventHandle>(DCtx->SkeletonId, this->SelfId(), writeEvent.release()),
                 msgSize, DCtx->VCfg->DefragThrottlerBytesRate);
         }
 
@@ -199,12 +202,12 @@ namespace NKikimr {
 
         void HandlePoison(TEvents::TEvPoisonPill::TPtr &ev, const TActorContext &ctx) {
             Y_UNUSED(ev);
-            Die(ctx);
+            this->Die(ctx);
         }
 
         STRICT_STFUNC(StateFunc,
             HFunc(TEvents::TEvPoisonPill, HandlePoison)
-            HFunc(TEvTakeHullSnapshotResult, Handle)
+            HTemplFunc(TEvTakeHullSnapshotResult<TSstIndex>, Handle)
             HFunc(NPDisk::TEvChunkReadResult, Handle)
             HFunc(TEvBlobStorage::TEvVPutResult, Handle)
         )
@@ -221,7 +224,7 @@ namespace NKikimr {
                 const TVDiskID &selfVDiskId,
                 const TActorId &notifyId,
                 std::vector<TDefragRecord> &&recs)
-            : TActorBootstrapped<TDefragRewriter>()
+            : TActorBootstrapped<TDefragRewriter<TSstIndex>>()
             , DCtx(dCtx)
             , SelfVDiskId(selfVDiskId)
             , NotifyId(notifyId)
@@ -233,16 +236,25 @@ namespace NKikimr {
     // VDISK DEFRAG REWRITER
     // Rewrites selected huge blobs to free up some Huge Heap chunks
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor* CreateDefragRewriter(
             const std::shared_ptr<TDefragCtx> &dCtx,
             const TVDiskID &selfVDiskId,
             const TActorId &notifyId,
             std::vector<TDefragRecord> &&recs) {
-        return new TDefragRewriter(dCtx, selfVDiskId, notifyId, std::move(recs));
+        return new TDefragRewriter<TSstIndex>(dCtx, selfVDiskId, notifyId, std::move(recs));
     }
 
+#define INSTANTIATE(TSstIndex) \
+    template IActor* CreateDefragRewriter<TSstIndex>(const std::shared_ptr<TDefragCtx> &dCtx, \
+        const TVDiskID &selfVDiskId, const TActorId &notifyId, std::vector<TDefragRecord> &&recs);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
+
     bool IsDefragRewriter(const IActor* actor) {
-        return dynamic_cast<const TDefragRewriter*>(actor) != nullptr;
+#define IS_REWRITER(TSstIndex) || dynamic_cast<const TDefragRewriter<TSstIndex>*>(actor) != nullptr
+        return false VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(IS_REWRITER);
+#undef IS_REWRITER
     }
 
 } // NKikimr

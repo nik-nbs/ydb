@@ -16,7 +16,7 @@ namespace NKikimr {
         TPDiskCtxPtr PDiskCtx;
         std::shared_ptr<THugeBlobCtx> HugeBlobCtx;
         ui32 MinHugeBlobInBytes;
-        TIntrusivePtr<THullDs> HullDs;
+        TIntrusivePtr<THullDsBase> HullDs; // THullDs<TSstIndex> of the VDisk, see CreateReplActor
         TIntrusivePtr<TBlobStorageGroupInfo> GInfo;
         TActorId SkeletonId;
         NMonGroup::TReplGroup MonGroup;
@@ -32,7 +32,7 @@ namespace NKikimr {
                 TPDiskCtxPtr pdiskCtx,
                 std::shared_ptr<THugeBlobCtx> hugeBlobCtx,
                 ui32 minHugeBlobInBytes,
-                TIntrusivePtr<THullDs> hullDs,
+                TIntrusivePtr<THullDsBase> hullDs,
                 TIntrusivePtr<TBlobStorageGroupInfo> info,
                 const TActorId &skeletonId,
                 TIntrusivePtr<TVDiskConfig> vdiskCfg,

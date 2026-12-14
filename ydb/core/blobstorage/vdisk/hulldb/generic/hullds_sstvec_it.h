@@ -8,10 +8,10 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TOrderedLevelSegments::TReadIterator
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    struct TOrderedLevelSegments<TKey, TMemRec>::TReadIterator {
-        typedef ::NKikimr::TLevelSegment<TKey, TMemRec> TLevelSegment;
-        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec> TOrderedLevelSegments;
+    template <class TKey, class TMemRec, class TSstIndex>
+    struct TOrderedLevelSegments<TKey, TMemRec, TSstIndex>::TReadIterator {
+        typedef ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex> TLevelSegment;
+        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec, TSstIndex> TOrderedLevelSegments;
         typedef typename TLevelSegment::TRec TRec;
         typedef typename TLevelSegment::TMemIterator TSegIt;
         typedef typename TSegments::const_iterator TCrossSegIt;
@@ -147,11 +147,11 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TOrderedLevelSegments::TSstIterator
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TOrderedLevelSegments<TKey, TMemRec>::TSstIterator {
-        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec> TOrderedLevelSegments;
+    template <class TKey, class TMemRec, class TSstIndex>
+    class TOrderedLevelSegments<TKey, TMemRec, TSstIndex>::TSstIterator {
+        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec, TSstIndex> TOrderedLevelSegments;
         typedef typename TOrderedLevelSegments::TSegments TSegments;
-        typedef ::NKikimr::TLevelSegment<TKey, TMemRec> TLevelSegment;
+        typedef ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex> TLevelSegment;
         typedef TIntrusivePtr<TLevelSegment> TLevelSegmentPtr;
 
 
@@ -212,9 +212,9 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TUnorderedLevelSegments::TSstIterator
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TUnorderedLevelSegments<TKey, TMemRec>::TSstIterator {
-        typedef ::NKikimr::TUnorderedLevelSegments<TKey, TMemRec> TUnorderedLevelSegments;
+    template <class TKey, class TMemRec, class TSstIndex>
+    class TUnorderedLevelSegments<TKey, TMemRec, TSstIndex>::TSstIterator {
+        typedef ::NKikimr::TUnorderedLevelSegments<TKey, TMemRec, TSstIndex> TUnorderedLevelSegments;
         typedef typename TUnorderedLevelSegments::TSegments TSegments;
 
         const TUnorderedLevelSegments *S;

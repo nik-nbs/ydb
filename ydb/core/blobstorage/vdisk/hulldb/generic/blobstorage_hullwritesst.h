@@ -378,11 +378,11 @@ namespace NKikimr {
     };
 
     ///////////////////////////////////////////////////////////////////////////////////////////////////////////
-    // TLevelSegment<TKey, TMemRec>::TBaseWriter
+    // TLevelSegment<TKey, TMemRec, TSstIndex>::TBaseWriter
     ///////////////////////////////////////////////////////////////////////////////////////////////////////////
     // FIXME: don't load index after compaction
-    template <class TKey, class TMemRec>
-    class TLevelSegment<TKey, TMemRec>::TBaseWriter {
+    template <class TKey, class TMemRec, class TSstIndex>
+    class TLevelSegment<TKey, TMemRec, TSstIndex>::TBaseWriter {
     public:
         TBaseWriter(TMemoryConsumer&& consumer, ui8 owner, ui64 ownerRound, ui8 priority, ui32 chunkSize,
                     ui32 appendBlockSize, ui32 writeBlockSize, TQueue<std::unique_ptr<NPDisk::TEvChunkWrite>>& msgQueue,
@@ -510,13 +510,13 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////////
     // TIndexWriterConclusion
     ///////////////////////////////////////////////////////////////////////////////////////////////////////////
-    template<typename TKey, typename TMemRec>
+    template<typename TKey, typename TMemRec, typename TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
     struct TIndexWriterConclusion {
         TVector<ui32> UsedChunks;
         TDiskPart Addr; // entry point
         ui32 IndexParts = 0;
         ui32 OutboundItems = 0;
-        TIntrusivePtr<TLevelSegment<TKey, TMemRec>> LevelSegment;
+        TIntrusivePtr<TLevelSegment<TKey, TMemRec, TSstIndex>> LevelSegment;
 
         TString ToString() const {
             TStringStream s;
@@ -533,11 +533,11 @@ namespace NKikimr {
 
 
     ///////////////////////////////////////////////////////////////////////////////////////////////////////////
-    // TLevelSegment<TKey, TMemRec>::TDataWriter
+    // TLevelSegment<TKey, TMemRec, TSstIndex>::TDataWriter
     ///////////////////////////////////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TLevelSegment<TKey, TMemRec>::TDataWriter : public TLevelSegment<TKey, TMemRec>::TBaseWriter {
-        typedef typename ::NKikimr::TLevelSegment<TKey, TMemRec>::TBaseWriter TBase;
+    template <class TKey, class TMemRec, class TSstIndex>
+    class TLevelSegment<TKey, TMemRec, TSstIndex>::TDataWriter : public TLevelSegment<TKey, TMemRec, TSstIndex>::TBaseWriter {
+        typedef typename ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>::TBaseWriter TBase;
 
         using TBase::Owner;
         using TBase::Priority;
@@ -621,10 +621,10 @@ namespace NKikimr {
     };
 
     ///////////////////////////////////////////////////////////////////////////////////////////////////////////
-    // TLevelSegment<TKey, TMemRec>::TIndexBuilder
+    // TLevelSegment<TKey, TMemRec, TSstIndex>::TIndexBuilder
     ///////////////////////////////////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TLevelSegment<TKey, TMemRec>::TIndexBuilder {
+    template <class TKey, class TMemRec, class TSstIndex>
+    class TLevelSegment<TKey, TMemRec, TSstIndex>::TIndexBuilder {
 
         static const ui32 RecSize = sizeof(TKey) + sizeof(TMemRec);
         static const ui32 SuffixSize = sizeof(TIdxDiskPlaceHolder);
@@ -756,7 +756,7 @@ namespace NKikimr {
             return PackData(maxMsgs);
         }
 
-        const TIndexWriterConclusion<TKey, TMemRec> &GetConclusion() const {
+        const TIndexWriterConclusion<TKey, TMemRec, TSstIndex> &GetConclusion() const {
             return Conclusion;
         }
 
@@ -798,7 +798,7 @@ namespace NKikimr {
         const ui64 SstId;
         ui64 FirstLsn;
         ui64 LastLsn;
-        TIndexWriterConclusion<TKey, TMemRec> Conclusion;
+        TIndexWriterConclusion<TKey, TMemRec, TSstIndex> Conclusion;
         std::unique_ptr<TBufferedChunkWriter> Writer;
         bool Finished; // just for VERIFY, i.e. internal consistency checking
         bool CreatedByRepl;
@@ -982,12 +982,12 @@ namespace NKikimr {
 
 
     ///////////////////////////////////////////////////////////////////////////////////////////////////////////
-    // TLevelSegment<TKey, TMemRec>::TWriter
+    // TLevelSegment<TKey, TMemRec, TSstIndex>::TWriter
     ///////////////////////////////////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TLevelSegment<TKey, TMemRec>::TWriter {
-        typedef typename ::NKikimr::TLevelSegment<TKey, TMemRec>::TDataWriter TDataWriter;
-        typedef typename ::NKikimr::TLevelSegment<TKey, TMemRec>::TIndexBuilder TIndexBuilder;
+    template <class TKey, class TMemRec, class TSstIndex>
+    class TLevelSegment<TKey, TMemRec, TSstIndex>::TWriter {
+        typedef typename ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>::TDataWriter TDataWriter;
+        typedef typename ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>::TIndexBuilder TIndexBuilder;
 
     public:
         TWriter(TVDiskContextPtr vctx, EWriterDataType type, ui32 chunksToUse, ui8 owner, ui64 ownerRound,
@@ -1086,7 +1086,7 @@ namespace NKikimr {
             return msg;
         }
 
-        const TIndexWriterConclusion<TKey, TMemRec> &GetConclusion() const {
+        const TIndexWriterConclusion<TKey, TMemRec, TSstIndex> &GetConclusion() const {
             const auto &conclusion = IndexBuilder.GetConclusion();
             Y_ABORT_UNLESS(std::find(conclusion.UsedChunks.begin(), conclusion.UsedChunks.end(), conclusion.Addr.ChunkIdx) !=
                 conclusion.UsedChunks.end());

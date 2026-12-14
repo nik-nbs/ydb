@@ -12,8 +12,6 @@ namespace NKikimr {
         static constexpr TDuration LifetimeAfterQuery = TDuration::Seconds(30);
         static constexpr size_t BlockSize = 4 << 20;
 
-        TIntrusivePtr<THullCtx> HullCtx;
-        std::optional<THullDsSnap> FullSnap;
         TActorId SkeletonId;
         const TString StreamId;
         TInstant Deadline;
@@ -267,26 +265,30 @@ namespace NKikimr {
         };
 
         TDumpProcessor Processor;
+        // records the snapshot given at construction into the processor
+        std::function<void(TDumpProcessor&)> Traverse;
 
     public:
         static constexpr NKikimrServices::TActivity::EType ActorActivityType() {
             return NKikimrServices::TActivity::BS_MONSTREAM_ACTOR;
         }
 
-        TLevelIndexStreamActor(THullDsSnap&& fullSnap, TEvBlobStorage::TEvMonStreamQuery::TPtr& ev)
-            : FullSnap(std::move(fullSnap))
-            , StreamId(std::move(ev->Get()->StreamId))
+        template <class TSstIndex>
+        TLevelIndexStreamActor(THullDsSnap<TSstIndex>&& fullSnap, TEvBlobStorage::TEvMonStreamQuery::TPtr& ev)
+            : StreamId(std::move(ev->Get()->StreamId))
             , Processor(ev->Get()->FullMemRec)
+            , Traverse([snap = std::move(fullSnap)](TDumpProcessor& processor) mutable {
+                TraverseDbWithoutMerge(snap.HullCtx, &processor, std::move(snap.LogoBlobsSnap));
+                TraverseDbWithoutMerge(snap.HullCtx, &processor, std::move(snap.BlocksSnap));
+                TraverseDbWithoutMerge(snap.HullCtx, &processor, std::move(snap.BarriersSnap));
+            })
         {}
 
         void Bootstrap(const TActorId& parentId, const TActorContext& ctx) {
             Become(&TLevelIndexStreamActor::StateFunc);
 
             // record all snapped data into the processor and release snapshot
-            TraverseDbWithoutMerge(FullSnap->HullCtx, &Processor, std::move(FullSnap->LogoBlobsSnap));
-            TraverseDbWithoutMerge(FullSnap->HullCtx, &Processor, std::move(FullSnap->BlocksSnap));
-            TraverseDbWithoutMerge(FullSnap->HullCtx, &Processor, std::move(FullSnap->BarriersSnap));
-            FullSnap.reset();
+            std::exchange(Traverse, {})(Processor);
 
             SkeletonId = parentId;
             Deadline = ctx.Now() + LifetimeAfterQuery;

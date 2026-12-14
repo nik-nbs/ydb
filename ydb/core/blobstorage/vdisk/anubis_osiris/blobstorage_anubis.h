@@ -64,7 +64,15 @@ namespace NKikimr {
     // needed anymore
     ////////////////////////////////////////////////////////////////////////////
     struct THullCtx;
+    template <class TSstIndex>
     IActor* CreateAnubis(const TIntrusivePtr<THullCtx> &hullCtx,
+                         const TIntrusivePtr<TBlobStorageGroupInfo> &ginfo,
+                         const TActorId &parentId,
+                         const TActorId &skeletonId,
+                         ui32 replInterconnectChannel,
+                         ui64 anubisOsirisMaxInFly);
+
+    using TAnubisFactory = IActor* (*)(const TIntrusivePtr<THullCtx> &hullCtx,
                          const TIntrusivePtr<TBlobStorageGroupInfo> &ginfo,
                          const TActorId &parentId,
                          const TActorId &skeletonId,

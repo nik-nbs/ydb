@@ -10,6 +10,11 @@
 namespace NKikimr {
 
 Y_UNIT_TEST_SUITE(TLevelIndexMonitoring) {
+    using TSstIndex = TTwoLevelLogoBlobSstIndex;
+    using THullDs = ::NKikimr::THullDs<TSstIndex>;
+    using TLogoBlobsDs = ::NKikimr::TLogoBlobsDs<TSstIndex>;
+    using TLogoBlobsSnapshot = ::NKikimr::TLogoBlobsSnapshot<TSstIndex>;
+
     void LoadTestHull(THullDs& hull, const TLevelIndexSettings& settings) {
         const auto arena = std::make_shared<TRopeArena>(&TRopeArenaBackend::Allocate);
         hull.LogoBlobs = MakeIntrusive<TLogoBlobsDs>(settings, arena);
@@ -116,7 +121,7 @@ Y_UNIT_TEST_SUITE(TLevelIndexMonitoring) {
     }
 
     Y_UNIT_TEST(SortedTotalsIncludeLevelsBeyondCounterLimit) {
-        using TIndex = TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob>;
+        using TIndex = TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
         using TSst = TIndex::TLevelSegment;
         constexpr ui32 MaxCounterLevels = NMonGroup::TLsmAllLevelsStat::MaxCounterLevels;
 

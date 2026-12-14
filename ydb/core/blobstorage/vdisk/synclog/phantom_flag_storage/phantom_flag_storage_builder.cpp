@@ -3,6 +3,7 @@
 #include <ydb/library/actors/core/actor_bootstrapped.h>
 
 #include <ydb/core/blobstorage/pdisk/blobstorage_pdisk.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/blobstorage/vdisk/skeleton/blobstorage_takedbsnap.h>
 #include <ydb/core/blobstorage/vdisk/synclog/blobstorage_synclog_context.h>
 #include <ydb/core/blobstorage/vdisk/synclog/blobstorage_synclog_private_events.h>
@@ -45,19 +46,33 @@ public:
     }
 
 private:
-    void Handle(TEvTakeHullSnapshotResult::TPtr ev) {
-        using TIndexForwardIterator = TLevelIndexSnapshot<TKeyLogoBlob, TMemRecLogoBlob>::TIndexForwardIterator;
-        TIndexForwardIterator it(ev->Get()->Snap.HullCtx, &ev->Get()->Snap.LogoBlobsSnap);
-        for (it.Seek(TLogoBlobID(0, 0, 0)); it.Valid(); it.Next()) {
-            if (it.GetMemRec().GetIngress().IsKeep(SlCtx->VCtx->Top->GType)) {
-                Thresholds.AddBlob(it.GetCurKey().LogoBlobID());
-            }
+    // TEvTakeHullSnapshotResult: the SyncLog is not instantiated per LogoBlob SST index form,
+    // so the snapshot comes in whichever form the VDisk has
+    void HandleHullSnapshot(TAutoPtr<IEventHandle>& ev) {
+        bool handled = false;
+#define TRY_FORM(TSstIndex) \
+        if (auto *msg = dynamic_cast<TEvTakeHullSnapshotResult<TSstIndex>*>(ev->GetBase())) { \
+            AddKeepThresholds(msg->Snap); \
+            handled = true; \
         }
+        VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(TRY_FORM)
+#undef TRY_FORM
+        Y_ABORT_UNLESS(handled);
         // to release snapshots
         ev.Reset();
 
         Become(&TThis::StateFunc);
         ReadNextChunk();
+    }
+
+    template <class TSstIndex>
+    void AddKeepThresholds(THullDsSnap<TSstIndex>& snap) {
+        typename TLogoBlobsSnapshot<TSstIndex>::TIndexForwardIterator it(snap.HullCtx, &snap.LogoBlobsSnap);
+        for (it.Seek(TLogoBlobID(0, 0, 0)); it.Valid(); it.Next()) {
+            if (it.GetMemRec().GetIngress().IsKeep(SlCtx->VCtx->Top->GType)) {
+                Thresholds.AddBlob(it.GetCurKey().LogoBlobID());
+            }
+        }
     }
 
     void Handle(const NPDisk::TEvChunkReadResult::TPtr& ev) {
@@ -146,7 +161,7 @@ private:
     }
 
     STRICT_STFUNC(StateWaitHullSnapshot,
-        hFunc(TEvTakeHullSnapshotResult, Handle)
+        fFunc(TEvBlobStorage::EvTakeHullSnapshotResult, HandleHullSnapshot)
     )
 
     STRICT_STFUNC(StateFunc,

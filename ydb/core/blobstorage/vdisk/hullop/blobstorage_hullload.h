@@ -99,10 +99,10 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelSegmentLoader
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TLevelSegmentLoader : public TActorBootstrapped< TLevelSegmentLoader<TKey, TMemRec> > {
-        typedef ::NKikimr::TLevelSegmentLoader<TKey, TMemRec> TThis;
-        typedef ::NKikimr::TLevelSegment<TKey, TMemRec> TLevelSegment;
+    template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
+    class TLevelSegmentLoader : public TActorBootstrapped< TLevelSegmentLoader<TKey, TMemRec, TSstIndex> > {
+        typedef ::NKikimr::TLevelSegmentLoader<TKey, TMemRec, TSstIndex> TThis;
+        typedef ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex> TLevelSegment;
 
         const TVDiskContextPtr VCtx;
         const TPDiskCtxPtr PDiskCtx;
@@ -320,10 +320,10 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // THullSegmentsLoaded
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    struct THullSegmentsLoaded : public TEventLocal<THullSegmentsLoaded<TKey, TMemRec>, TEvBlobStorage::EvHullSegmentsLoaded> {
-        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec> TOrderedLevelSegments;
-        typedef ::NKikimr::TUnorderedLevelSegments<TKey, TMemRec> TUnorderedLevelSegments;
+    template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
+    struct THullSegmentsLoaded : public TEventLocal<THullSegmentsLoaded<TKey, TMemRec, TSstIndex>, TEvBlobStorage::EvHullSegmentsLoaded> {
+        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec, TSstIndex> TOrderedLevelSegments;
+        typedef ::NKikimr::TUnorderedLevelSegments<TKey, TMemRec, TSstIndex> TUnorderedLevelSegments;
         TIntrusivePtr<TOrderedLevelSegments> OrderedSegs;
         TIntrusivePtr<TUnorderedLevelSegments> UnorderedSegs;
 
@@ -340,14 +340,14 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TOrderedLevelSegmentsLoader
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TOrderedLevelSegmentsLoader : public TActorBootstrapped< TOrderedLevelSegmentsLoader<TKey, TMemRec> > {
-        typedef ::NKikimr::TOrderedLevelSegmentsLoader<TKey, TMemRec> TThis;
-        typedef ::NKikimr::TLevelSegment<TKey, TMemRec> TLevelSegment;
+    template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
+    class TOrderedLevelSegmentsLoader : public TActorBootstrapped< TOrderedLevelSegmentsLoader<TKey, TMemRec, TSstIndex> > {
+        typedef ::NKikimr::TOrderedLevelSegmentsLoader<TKey, TMemRec, TSstIndex> TThis;
+        typedef ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex> TLevelSegment;
         typedef ::NKikimr::THullSegLoaded<TLevelSegment> THullSegLoaded;
-        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec> TOrderedLevelSegments;
-        typedef ::NKikimr::TLevelSegmentLoader<TKey, TMemRec> TLevelSegmentLoader;
-        typedef ::NKikimr::THullSegmentsLoaded<TKey, TMemRec> THullSegmentsLoaded;
+        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec, TSstIndex> TOrderedLevelSegments;
+        typedef ::NKikimr::TLevelSegmentLoader<TKey, TMemRec, TSstIndex> TLevelSegmentLoader;
+        typedef ::NKikimr::THullSegmentsLoaded<TKey, TMemRec, TSstIndex> THullSegmentsLoaded;
 
 
         const TVDiskContextPtr VCtx;
@@ -419,14 +419,14 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TUnorderedLevelSegmentsLoader
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TUnorderedLevelSegmentsLoader : public TActorBootstrapped< TUnorderedLevelSegmentsLoader<TKey, TMemRec> > {
-        typedef ::NKikimr::TUnorderedLevelSegmentsLoader<TKey, TMemRec> TThis;
-        typedef ::NKikimr::TLevelSegment<TKey, TMemRec> TLevelSegment;
+    template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
+    class TUnorderedLevelSegmentsLoader : public TActorBootstrapped< TUnorderedLevelSegmentsLoader<TKey, TMemRec, TSstIndex> > {
+        typedef ::NKikimr::TUnorderedLevelSegmentsLoader<TKey, TMemRec, TSstIndex> TThis;
+        typedef ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex> TLevelSegment;
         typedef ::NKikimr::THullSegLoaded<TLevelSegment> THullSegLoaded;
-        typedef ::NKikimr::TUnorderedLevelSegments<TKey, TMemRec> TUnorderedLevelSegments;
-        typedef ::NKikimr::TLevelSegmentLoader<TKey, TMemRec> TLevelSegmentLoader;
-        typedef ::NKikimr::THullSegmentsLoaded<TKey, TMemRec> THullSegmentsLoaded;
+        typedef ::NKikimr::TUnorderedLevelSegments<TKey, TMemRec, TSstIndex> TUnorderedLevelSegments;
+        typedef ::NKikimr::TLevelSegmentLoader<TKey, TMemRec, TSstIndex> TLevelSegmentLoader;
+        typedef ::NKikimr::THullSegmentsLoaded<TKey, TMemRec, TSstIndex> THullSegmentsLoaded;
 
         typedef typename TUnorderedLevelSegments::TSegments TSegments;
         typedef typename TSegments::iterator TIterator;
@@ -509,14 +509,14 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelIndexLoader
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec, EHullDbType type>
-    class TLevelIndexLoader : public TActorBootstrapped<TLevelIndexLoader<TKey, TMemRec, type>> {
-        typedef ::NKikimr::TLevelIndexLoader<TKey, TMemRec, type> TThis;
-        typedef ::NKikimr::TLevelIndex<TKey, TMemRec> TLevelIndex;
-        typedef ::NKikimr::TLevelSegmentLoader<TKey, TMemRec> TLevelSegmentLoader;
-        typedef ::NKikimr::TLevelSegment<TKey, TMemRec> TLevelSegment;
+    template <class TKey, class TMemRec, EHullDbType type, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
+    class TLevelIndexLoader : public TActorBootstrapped<TLevelIndexLoader<TKey, TMemRec, type, TSstIndex>> {
+        typedef ::NKikimr::TLevelIndexLoader<TKey, TMemRec, type, TSstIndex> TThis;
+        typedef ::NKikimr::TLevelIndex<TKey, TMemRec, TSstIndex> TLevelIndex;
+        typedef ::NKikimr::TLevelSegmentLoader<TKey, TMemRec, TSstIndex> TLevelSegmentLoader;
+        typedef ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex> TLevelSegment;
         typedef ::NKikimr::THullSegLoaded<TLevelSegment> THullSegLoaded;
-        typedef ::NKikimr::TLevelSlice<TKey, TMemRec> TLevelSlice;
+        typedef ::NKikimr::TLevelSlice<TKey, TMemRec, TSstIndex> TLevelSlice;
         typedef typename TLevelSlice::TSstIterator TSstIterator;
 
         const TVDiskContextPtr VCtx;

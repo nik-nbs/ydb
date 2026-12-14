@@ -6,9 +6,11 @@
 namespace NKikimr {
 
     namespace NBlobStorageHullSstItHelpers {
-        using TLogoBlobSst = TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>;
+        // the form the iterator tests run on; TBlobStorageHullSstIndexForms covers every form
+        using TTestSstIndex = TTwoLevelLogoBlobSstIndex;
+        using TLogoBlobSst = TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TTestSstIndex>;
         using TLogoBlobSstPtr = TIntrusivePtr<TLogoBlobSst>;
-        using TLogoBlobOrderedSsts = TOrderedLevelSegments<TKeyLogoBlob, TMemRecLogoBlob>;
+        using TLogoBlobOrderedSsts = TOrderedLevelSegments<TKeyLogoBlob, TMemRecLogoBlob, TTestSstIndex>;
         using TLogoBlobOrderedSstsPtr = TIntrusivePtr<TLogoBlobOrderedSsts>;
         using TSegments = TVector<TLogoBlobSstPtr>;
 

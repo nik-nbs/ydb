@@ -5,8 +5,8 @@
 
 namespace NKikimr {
 
-    template <class TKey, class TMemRec>
-    void TLevelSegment<TKey, TMemRec>::OutputHtml(ui32 &index, ui32 level, IOutputStream &str, TIdxDiskPlaceHolder::TInfo &sum) const {
+    template <class TKey, class TMemRec, class TSstIndex>
+    void TLevelSegment<TKey, TMemRec, TSstIndex>::OutputHtml(ui32 &index, ui32 level, IOutputStream &str, TIdxDiskPlaceHolder::TInfo &sum) const {
         HTML(str) {
                 if (this->IsLoaded()) {
                     TABLER() {
@@ -32,8 +32,8 @@ namespace NKikimr {
         sum += Info;
     }
 
-    template <class TKey, class TMemRec>
-    void TLevelSegment<TKey, TMemRec>::OutputProto(ui32 level, google::protobuf::RepeatedPtrField<NKikimrVDisk::LevelStat> *rows) const {
+    template <class TKey, class TMemRec, class TSstIndex>
+    void TLevelSegment<TKey, TMemRec, TSstIndex>::OutputProto(ui32 level, google::protobuf::RepeatedPtrField<NKikimrVDisk::LevelStat> *rows) const {
         if (this->IsLoaded()) {
             NKikimrVDisk::LevelStat *row = rows->Add();
             row->set_level(level);
@@ -55,14 +55,15 @@ namespace NKikimr {
         }
     }
 
-    template <class TKey, class TMemRec>
-    void TLevelSegment<TKey, TMemRec>::Output(IOutputStream &str) const {
+    template <class TKey, class TMemRec, class TSstIndex>
+    void TLevelSegment<TKey, TMemRec, TSstIndex>::Output(IOutputStream &str) const {
         str << "[" << FirstKey().ToString() << " " << LastKey().ToString() << " Info# ";
         Info.Output(str);
         str << " Ratio# " << StorageRatio.MonSummary() << "]";
     }
 
-    template struct TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>;
+    template struct TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TTwoLevelLogoBlobSstIndex>;
+    template struct TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TPackedLogoBlobSstIndex>;
     template struct TLevelSegment<TKeyBarrier, TMemRecBarrier>;
     template struct TLevelSegment<TKeyBlock, TMemRecBlock>;
 

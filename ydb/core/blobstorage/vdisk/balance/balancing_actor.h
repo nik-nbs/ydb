@@ -5,7 +5,9 @@
 
 namespace NKikimr {
 
-    IActor* CreateBalancingActor(std::shared_ptr<TBalancingCtx> ctx);
+    // snap is the snapshot to balance, of the VDisk's form
+    template <class TSstIndex>
+    IActor* CreateBalancingActor(std::shared_ptr<TBalancingCtx> ctx, THullDsSnap<TSstIndex> snap);
 
 namespace NBalancing {
     IActor* CreateSenderActor(

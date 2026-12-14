@@ -3,6 +3,7 @@
 #include "blobstorage_syncfull.h"
 #include <ydb/core/blobstorage/vdisk/common/vdisk_response.h>
 #include <ydb/core/blobstorage/vdisk/hullop/blobstorage_hull.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/blobstorage/vdisk/synclog/blobstorage_synclog_public_events.h>
 #include <ydb/library/actors/core/interconnect.h>
 
@@ -22,13 +23,23 @@ namespace NKikimr {
     // This actor must be run on the same mailbox as TSkeleton
     // This actor creates THullSyncFull actor to be run on a different mailbox
     ////////////////////////////////////////////////////////////////////////////
-    class TVSyncFullHandler : public TActorBootstrapped<TVSyncFullHandler> {
+    template <class TSstIndex>
+    class TVSyncFullHandler : public TActorBootstrapped<TVSyncFullHandler<TSstIndex>> {
+        using TThis = TVSyncFullHandler<TSstIndex>;
+        using TActor = TActorBootstrapped<TThis>;
+        using TActor::Become;
+        using TActor::Send;
+        using TActor::SelfId;
+        using TActor::Register;
+        using TActor::PassAway;
+        using TActor::Schedule;
+
         TIntrusivePtr<TDb> Db;
         TIntrusivePtr<THullCtx> HullCtx;
         TVDiskID SelfVDiskId;
         const TActorId ParentId;
         const TActorId SyncLogActorId;
-        std::shared_ptr<THull> Hull;
+        std::shared_ptr<THull<TSstIndex>> Hull;
         std::shared_ptr<NMonGroup::TVDiskIFaceGroup> IFaceMonGroup;
         std::shared_ptr<NMonGroup::TFullSyncGroup> FullSyncGroup;
         const ui64 DbBirthLsn;
@@ -56,7 +67,7 @@ namespace NKikimr {
         THashMap<TActorId, ui32> SessionUsers;
         ui64 LastCookie = 0;
 
-        friend class TActorBootstrapped<TVSyncFullHandler>;
+        friend class TActorBootstrapped<TThis>;
 
         struct TEventInfo {
             TEventInfo(TEvBlobStorage::TEvVSyncFull::TPtr&& ev, bool enablePhantomFlagStorage)
@@ -87,7 +98,7 @@ namespace NKikimr {
         struct TPendingFullSync {
             TEventInfo EventInfo;
             TSyncState SyncState;
-            THullDsSnap Snapshot;
+            THullDsSnap<TSstIndex> Snapshot;
         };
         THashMap<ui64, TPendingFullSync> PendingFullSyncs; // keyed by reservation cookie
 
@@ -157,7 +168,7 @@ namespace NKikimr {
         }
 
         void CreateActorForLegacyProtocol(const TEventInfo& evInfo, const TSyncState& syncState,
-                THullDsSnap&& snapshot) {
+                THullDsSnap<TSstIndex>&& snapshot) {
             // parse stage and keys
             const NKikimrBlobStorage::ESyncFullStage stage = evInfo.Record.GetStage();
             const TLogoBlobID logoBlobFrom = LogoBlobIDFromLogoBlobID(evInfo.Record.GetLogoBlobFrom());
@@ -171,7 +182,7 @@ namespace NKikimr {
             if (stage >= NKikimrBlobStorage::Barriers) {
                 snapshot.BlocksSnap.Destroy();
             }
-            Register(CreateHullSyncFullActorLegacyProtocol(
+            Register(CreateHullSyncFullActorLegacyProtocol<TSstIndex>(
                     Db->Config,
                     HullCtx,
                     SelfId(),
@@ -205,10 +216,10 @@ namespace NKikimr {
             Send(SyncLogActorId, new NSyncLog::TEvSyncLogReserveFullSync(orderNumber, lsn), 0, cookie);
         }
 
-        void StartWorker(const TEventInfo& evInfo, TSession& session, THullDsSnap&& snapshot) {
+        void StartWorker(const TEventInfo& evInfo, TSession& session, THullDsSnap<TSstIndex>&& snapshot) {
             session.State = ESessionState::Scanning;
             session.LastPageCookie = evInfo.Record.GetCookie();
-            session.Worker = Register(CreateHullSyncFullActorUnorderedDataProtocol(
+            session.Worker = Register(CreateHullSyncFullActorUnorderedDataProtocol<TSstIndex>(
                     Db->Config,
                     HullCtx,
                     SelfId(),
@@ -529,11 +540,11 @@ namespace NKikimr {
                           const TVDiskID &selfVDiskId,
                           const TActorId &parentId,
                           const TActorId& syncLogActorId,
-                          const std::shared_ptr<THull> &hull,
+                          const std::shared_ptr<THull<TSstIndex>> &hull,
                           const std::shared_ptr<NMonGroup::TVDiskIFaceGroup> &ifaceMonGroup,
                           const std::shared_ptr<NMonGroup::TFullSyncGroup>& fullSyncGroup,
                           ui64 dbBirthLsn)
-            : TActorBootstrapped<TVSyncFullHandler>()
+            : TActorBootstrapped<TThis>()
             , Db(db)
             , HullCtx(hullCtx)
             , SelfVDiskId(selfVDiskId)
@@ -552,18 +563,26 @@ namespace NKikimr {
     // VDisk Skeleton Handler for TEvVSyncFull event
     // MUST work on the same mailbox as Skeleton
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor *CreateHullSyncFullHandler(const TIntrusivePtr<TDb> &db,
                                       const TIntrusivePtr<THullCtx> &hullCtx,
                                       const TVDiskID &selfVDiskId,
                                       const TActorId &parentId,
                                       const TActorId& syncLogActorId,
-                                      const std::shared_ptr<THull> &hull,
+                                      const std::shared_ptr<THull<TSstIndex>> &hull,
                                       const std::shared_ptr<NMonGroup::TVDiskIFaceGroup> &ifaceMonGroup,
                                       const std::shared_ptr<NMonGroup::TFullSyncGroup>& fullSyncGroup,
                                       ui64 dbBirthLsn) {
-        return new TVSyncFullHandler(db, hullCtx, selfVDiskId, parentId, syncLogActorId, hull,
+        return new TVSyncFullHandler<TSstIndex>(db, hullCtx, selfVDiskId, parentId, syncLogActorId, hull,
                     ifaceMonGroup, fullSyncGroup, dbBirthLsn);
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor *CreateHullSyncFullHandler<TSstIndex>(const TIntrusivePtr<TDb>&, const TIntrusivePtr<THullCtx>&, \
+        const TVDiskID&, const TActorId&, const TActorId&, const std::shared_ptr<THull<TSstIndex>>&, \
+        const std::shared_ptr<NMonGroup::TVDiskIFaceGroup>&, const std::shared_ptr<NMonGroup::TFullSyncGroup>&, ui64);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 
 

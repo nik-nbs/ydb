@@ -12,8 +12,9 @@ namespace {
 
     using TKey = TKeyLogoBlob;
     using TMemRec = TMemRecLogoBlob;
-    using TLevelIndex = ::NKikimr::TLevelIndex<TKey, TMemRec>;
-    using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec>;
+    using TSstIndex = TTwoLevelLogoBlobSstIndex;
+    using TLevelIndex = ::NKikimr::TLevelIndex<TKey, TMemRec, TSstIndex>;
+    using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>;
     using TYieldedState = TDbStatYieldedState<TKey, TMemRec>;
     using NDbStatTest::TManualMonotonicTimeProvider;
 
@@ -41,7 +42,7 @@ namespace {
             return Contexts.GetHullCtx();
         }
 
-        TLevelIndexSnapshot<TKey, TMemRec> GetSnapshot() {
+        TLevelIndexSnapshot<TKey, TMemRec, TSstIndex> GetSnapshot() {
             return Index->GetIndexSnapshot();
         }
 

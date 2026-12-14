@@ -210,7 +210,7 @@ namespace {
 
     Y_UNIT_TEST_SUITE(TLogoBlobSpaceMergerTest) {
         Y_UNIT_TEST(StripedSstUsesConfiguredAppendBlockSize) {
-            using TSst = TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>;
+            using TSst = TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TTwoLevelLogoBlobSstIndex>;
 
             TTestContexts contexts;
             const TBlobStorageGroupType gtype = contexts.GetVCtx()->Top->GType;

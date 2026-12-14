@@ -7,13 +7,12 @@ namespace NKikimr {
 
     ////////////////////////////////////////////////////////////////////////////
     // Handoff map - we build a map of keys to pass to other replicas
-    // Only template specification for LogoBlobs does something usefull,
-    // for other types it does nothing (because we replicate LogoBlobs only)
+    // Only LogoBlobs get one, for other types it does nothing (because we replicate LogoBlobs only)
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
     class THandoffMap : public TThrRefBase {
     public:
-        typedef ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec> TLevelIndexSnapshot;
+        typedef ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex> TLevelIndexSnapshot;
 
         //////////////// Statistics ////////////////////////////////////////////
         struct TStat {
@@ -51,16 +50,85 @@ namespace NKikimr {
         // the record unchanged.
         template <class TIterator>
         void BuildMap(
-                const TLevelIndexSnapshot& /*levelSnap*/,
-                const TIterator& /*i*/)
+                const TLevelIndexSnapshot& levelSnap,
+                const TIterator& i)
         {
-            // do nothing by default, all work is done in template specialization for logo blobs
+            if constexpr (std::is_same_v<TKey, TKeyLogoBlob>) {
+                typedef ::NKikimr::TIndexRecordMerger<TKeyLogoBlob, TMemRecLogoBlob> TIndexRecordMerger;
+                typedef typename TLevelIndexSnapshot::TForwardIterator TLevelIt;
+
+                if (RunHandoff) {
+
+                    auto doMerge = [this](const TKeyLogoBlob& key, const TIndexRecordMerger&, const TIndexRecordMerger& dbMerger) {
+                        Stat.ItemsTotal++;
+                        const TLogoBlobID& id = key.LogoBlobID();
+                        TIngress globalIngress = dbMerger.GetMemRec().GetIngress();
+                        auto del = globalIngress.GetVDiskHandoffDeletedVec(Top.get(), HullCtx->VCtx->ShortSelfVDisk, id) & globalIngress.LocalParts(Top->GType);
+                        DelMap.push_back(del.Raw());
+
+                        // update stat
+                        bool delEmpty = del.Empty();
+                        Stat.ItemsMarkedDeleteOnly += unsigned(!delEmpty);
+                    };
+
+                    using namespace std::placeholders;
+                    auto crash = std::bind(MergeIteratorWithWholeDbDefaultCrashReport<const TIterator &, const TLevelIt &>,
+                                           HullCtx->VCtx->VDiskLogPrefix, _1, _2);
+
+                    // the subset we processing
+                    TIterator subsIt(i);
+                    subsIt.SeekToFirst();
+                    // for the whole level index
+                    TLevelIt dbIt(HullCtx, std::addressof(levelSnap)); // addressof instead of "&" fixes ICE for MSVC (CROWDFUNDING-8)
+
+                    MergeIteratorWithWholeDb<TIndexRecordMerger>(Top->GType, subsIt, dbIt, doMerge, crash);
+                }
+
+                YDB_LOG_INFO_CTX_COMP(*TlsActivationContext, NKikimrServices::BS_HANDOFF, VDISKP(HullCtx->VCtx->VDiskLogPrefix, "THandoffMap: map build: %s", Stat.ToStringBuildPlanStat().data()));
+            } else {
+                Y_UNUSED(levelSnap, i); // only LogoBlobs are handed off
+            }
         }
 
         // Apply the current key's deletion mask to the record being written.
-        void Transform(const TKey& /*key*/, TMemRec& /*memRec*/, TDataMerger& dataMerger) {
-            // do nothing by default, all work is done in template specialization for logo blobs
-            Y_VERIFY_DEBUG_S(dataMerger.Empty(), HullCtx->VCtx->VDiskLogPrefix);
+        void Transform(const TKey& key, TMemRec& memRec, TDataMerger& dataMerger) {
+            if constexpr (std::is_same_v<TKey, TKeyLogoBlob>) {
+                if (!RunHandoff) {
+                    return;
+                }
+
+                Y_VERIFY_S(Counter < DelMap.size(), HullCtx->VCtx->VDiskLogPrefix);
+                TIngress ingress = memRec.GetIngress(); // ingress we are going to change
+                ui8 vecSize = Top->GType.TotalPartCount();
+
+                const NMatrix::TVectorType delPlan(DelMap[Counter], vecSize);
+                const NMatrix::TVectorType delVec = delPlan & ingress.LocalParts(Top->GType);
+
+                if (delVec.Empty()) {
+                    return;
+                }
+
+                // mark deleted handoff parts in ingress
+                for (ui8 i : delVec) {
+                    // this clears local bit too
+                    ingress.DeleteHandoff(Top.get(), HullCtx->VCtx->ShortSelfVDisk, TLogoBlobID(key.LogoBlobID(), i + 1), true);
+                }
+
+                // update merger with the filtered parts (only remaining local parts are kept)
+                dataMerger.FilterLocalParts(ingress.LocalParts(Top->GType));
+
+                // reinstate memRec
+                memRec = TMemRecLogoBlob(ingress);
+                memRec.SetDiskBlob(TDiskPart(0, 0, dataMerger.GetInplacedBlobSize(key.LogoBlobID())));
+                memRec.SetType(dataMerger.GetType());
+
+                Y_VERIFY_S(memRec.GetLocalParts(Top->GType) == dataMerger.GetParts(),
+                    HullCtx->VCtx->VDiskLogPrefix);
+            } else {
+                // only LogoBlobs are handed off
+                Y_UNUSED(key, memRec);
+                Y_VERIFY_DEBUG_S(dataMerger.Empty(), HullCtx->VCtx->VDiskLogPrefix);
+            }
         }
 
         // Advance once per input key, including keys dropped by GC.
@@ -84,90 +152,15 @@ namespace NKikimr {
         TStat Stat;
     };
 
-    template<>
-    inline void THandoffMap<TKeyLogoBlob, TMemRecLogoBlob>::Transform(const TKeyLogoBlob& key, TMemRecLogoBlob& memRec,
-            TDataMerger& dataMerger) {
-        if (!RunHandoff) {
-            return;
-        }
-
-        Y_VERIFY_S(Counter < DelMap.size(), HullCtx->VCtx->VDiskLogPrefix);
-        TIngress ingress = memRec.GetIngress(); // ingress we are going to change
-        ui8 vecSize = Top->GType.TotalPartCount();
-
-        const NMatrix::TVectorType delPlan(DelMap[Counter], vecSize);
-        const NMatrix::TVectorType delVec = delPlan & ingress.LocalParts(Top->GType);
-
-        if (delVec.Empty()) {
-            return;
-        }
-
-        // mark deleted handoff parts in ingress
-        for (ui8 i : delVec) {
-            // this clears local bit too
-            ingress.DeleteHandoff(Top.get(), HullCtx->VCtx->ShortSelfVDisk, TLogoBlobID(key.LogoBlobID(), i + 1), true);
-        }
-
-        // update merger with the filtered parts (only remaining local parts are kept)
-        dataMerger.FilterLocalParts(ingress.LocalParts(Top->GType));
-
-        // reinstate memRec
-        memRec = TMemRecLogoBlob(ingress);
-        memRec.SetDiskBlob(TDiskPart(0, 0, dataMerger.GetInplacedBlobSize(key.LogoBlobID())));
-        memRec.SetType(dataMerger.GetType());
-
-        Y_VERIFY_S(memRec.GetLocalParts(Top->GType) == dataMerger.GetParts(),
-            HullCtx->VCtx->VDiskLogPrefix);
-    }
-
-    template<>
-    template<class TIterator>
-    inline void THandoffMap<TKeyLogoBlob, TMemRecLogoBlob>::BuildMap(
-            const TLevelIndexSnapshot& levelSnap,
-            const TIterator& i)
-    {
-        typedef ::NKikimr::TIndexRecordMerger<TKeyLogoBlob, TMemRecLogoBlob> TIndexRecordMerger;
-        typedef TLogoBlobsSnapshot::TForwardIterator TLevelIt;
-
-        if (RunHandoff) {
-
-            auto doMerge = [this](const TKeyLogoBlob& key, const TIndexRecordMerger&, const TIndexRecordMerger& dbMerger) {
-                Stat.ItemsTotal++;
-                const TLogoBlobID& id = key.LogoBlobID();
-                TIngress globalIngress = dbMerger.GetMemRec().GetIngress();
-                auto del = globalIngress.GetVDiskHandoffDeletedVec(Top.get(), HullCtx->VCtx->ShortSelfVDisk, id) & globalIngress.LocalParts(Top->GType);
-                DelMap.push_back(del.Raw());
-
-                // update stat
-                bool delEmpty = del.Empty();
-                Stat.ItemsMarkedDeleteOnly += unsigned(!delEmpty);
-            };
-
-            using namespace std::placeholders;
-            auto crash = std::bind(MergeIteratorWithWholeDbDefaultCrashReport<const TIterator &, const TLevelIt &>,
-                                   HullCtx->VCtx->VDiskLogPrefix, _1, _2);
-
-            // the subset we processing
-            TIterator subsIt(i);
-            subsIt.SeekToFirst();
-            // for the whole level index
-            TLevelIt dbIt(HullCtx, std::addressof(levelSnap)); // addressof instead of "&" fixes ICE for MSVC (CROWDFUNDING-8)
-
-            MergeIteratorWithWholeDb<TIndexRecordMerger>(Top->GType, subsIt, dbIt, doMerge, crash);
-        }
-
-        YDB_LOG_INFO_CTX_COMP(*TlsActivationContext, NKikimrServices::BS_HANDOFF, VDISKP(HullCtx->VCtx->VDiskLogPrefix, "THandoffMap: map build: %s", Stat.ToStringBuildPlanStat().data()));
-    }
-
     ////////////////////////////////////////////////////////////////////////////
     // CreateHandoffMap
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    TIntrusivePtr<THandoffMap<TKey, TMemRec>> CreateHandoffMap(
+    template <class TKey, class TMemRec, class TSstIndex>
+    TIntrusivePtr<THandoffMap<TKey, TMemRec, TSstIndex>> CreateHandoffMap(
                 const THullCtxPtr& hullCtx,
                 bool runHandoff,
                 const TActorId& skeletonId) {
-        return new THandoffMap<TKey, TMemRec>(hullCtx, runHandoff, skeletonId);
+        return new THandoffMap<TKey, TMemRec, TSstIndex>(hullCtx, runHandoff, skeletonId);
     }
 
 } // NKikimr

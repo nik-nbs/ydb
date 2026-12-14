@@ -3,6 +3,7 @@
 #include "blobstorage_replbroker.h"
 #include "blobstorage_hullrepljob.h"
 #include "query_donor.h"
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/library/actors/interconnect/watchdog_timer.h>
 #include <ydb/core/blobstorage/base/utility.h>
 #include <ydb/core/blobstorage/backpressure/queue_backpressure_client.h>
@@ -180,6 +181,7 @@ namespace NKikimr {
         };
 
         std::shared_ptr<TReplCtx> ReplCtx;
+        const TReplJobFactory ReplJobFactory;
         ui32 NextMinHugeBlobInBytes;
         THistory History;
         EState State;
@@ -582,7 +584,7 @@ namespace NKikimr {
                 {"marker", "BSVR32"},
                 {"from", from},
                 {"donor", donor ? TString(TStringBuilder() << "{VDiskId# " << donor->VDiskId << " VSlotId# " <<                 donor->NodeId << ":" << donor->PDiskId << ":" << donor->VSlotId << "}") : "generic"});
-            ReplJobActorId = Register(CreateReplJobActor(ReplCtx, SelfId(), from, QueueActorMapPtr,
+            ReplJobActorId = Register(ReplJobFactory(ReplCtx, SelfId(), from, QueueActorMapPtr,
                 BlobsToReplicatePtr, UnreplicatedBlobsPtr, donor ? std::make_optional(std::make_pair(
                 donor->VDiskId, donor->QueueActors.AsyncReadQueueActorId)) : std::nullopt, std::move(UnreplicatedBlobRecords),
                 std::move(MilestoneQueue)));
@@ -806,9 +808,10 @@ namespace NKikimr {
             return NKikimrServices::TActivity::BS_REPL_SCHEDULER;
         }
 
-        TReplScheduler(std::shared_ptr<TReplCtx> &replCtx)
+        TReplScheduler(std::shared_ptr<TReplCtx> &replCtx, TReplJobFactory replJobFactory)
             : TActorBootstrapped<TReplScheduler>()
             , ReplCtx(replCtx)
+            , ReplJobFactory(replJobFactory)
             , NextMinHugeBlobInBytes(ReplCtx->MinHugeBlobInBytes)
             , History(HistorySize)
             , State(Relaxation)
@@ -823,8 +826,15 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // REPL ACTOR CREATOR
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor* CreateReplActor(std::shared_ptr<TReplCtx> &replCtx) {
-        return new TReplScheduler(replCtx);
+        Y_VERIFY_S(!replCtx->HullDs || dynamic_cast<THullDs<TSstIndex>*>(replCtx->HullDs.Get()),
+            replCtx->VCtx->VDiskLogPrefix);
+        return new TReplScheduler(replCtx, &CreateReplJobActor<TSstIndex>);
     }
+
+#define INSTANTIATE(TSstIndex) template IActor* CreateReplActor<TSstIndex>(std::shared_ptr<TReplCtx> &replCtx);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

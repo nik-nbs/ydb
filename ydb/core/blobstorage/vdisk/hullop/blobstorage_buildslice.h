@@ -10,22 +10,22 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // THullOpUtil -- utils for compaction
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
     struct THullOpUtil {
-        using TCompactionTask = ::NKikimr::NHullComp::TTask<TKey, TMemRec>;
+        using TCompactionTask = ::NKikimr::NHullComp::TTask<TKey, TMemRec, TSstIndex>;
         using TFreshSegment = ::NKikimr::TFreshSegment<TKey, TMemRec>;
-        using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec>;
+        using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>;
         using TLevelSegmentPtr = TIntrusivePtr<TLevelSegment>;
         using TLevelSstPtr = typename TLevelSegment::TLevelSstPtr;
-        using TLevelSlice = ::NKikimr::TLevelSlice<TKey, TMemRec>;
+        using TLevelSlice = ::NKikimr::TLevelSlice<TKey, TMemRec, TSstIndex>;
         using TLevelSlicePtr = TIntrusivePtr<TLevelSlice>;
         using TSliceSstIterator = typename TLevelSlice::TSstIterator;
         using TMemIterator = typename TLevelSegment::TMemIterator;
-        using TOrderedLevelSegments = ::NKikimr::TOrderedLevelSegments<TKey, TMemRec>;
+        using TOrderedLevelSegments = ::NKikimr::TOrderedLevelSegments<TKey, TMemRec, TSstIndex>;
         using TOrderedLevelSegmentsPtr = TIntrusivePtr<TOrderedLevelSegments>;
-        using TLeveledSsts = ::NKikimr::TLeveledSsts<TKey, TMemRec>;
+        using TLeveledSsts = ::NKikimr::TLeveledSsts<TKey, TMemRec, TSstIndex>;
         using TLeveledSstsIterator = typename TLeveledSsts::TIterator;
-        using TSortedLevel = ::NKikimr::TSortedLevel<TKey, TMemRec>;
+        using TSortedLevel = ::NKikimr::TSortedLevel<TKey, TMemRec, TSstIndex>;
 
         // Find removed huge blobs
         static TDiskPartVec FindRemovedHugeBlobsAfterLevelCompaction(
@@ -61,9 +61,9 @@ namespace NKikimr {
 
 //#define HULL_COMPACT_APPLY
 
-    template <class TKey, class TMemRec>
-    typename THullOpUtil<TKey, TMemRec>::TBuiltSlice
-    THullOpUtil<TKey, TMemRec>::BuildSlice(
+    template <class TKey, class TMemRec, class TSstIndex>
+    typename THullOpUtil<TKey, TMemRec, TSstIndex>::TBuiltSlice
+    THullOpUtil<TKey, TMemRec, TSstIndex>::BuildSlice(
             const TIntrusivePtr<TVDiskContext> &vctx,
             const TActorContext &ctx,
             const TLevelIndexSettings &settings,
@@ -256,9 +256,9 @@ namespace NKikimr {
         return TBuiltSlice{ res, removedHugeBlobs };
     }
 
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex>
     TDiskPartVec
-    THullOpUtil<TKey, TMemRec>::FindRemovedHugeBlobsAfterLevelCompaction(
+    THullOpUtil<TKey, TMemRec, TSstIndex>::FindRemovedHugeBlobsAfterLevelCompaction(
             const TString& prefix,
             const TActorContext &ctx,
             TSliceSstIterator oldSliceIt,
@@ -318,9 +318,9 @@ namespace NKikimr {
         return result;
     }
 
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex>
     TDiskPartVec
-    THullOpUtil<TKey, TMemRec>::FindRemovedHugeBlobsAfterFreshCompaction(
+    THullOpUtil<TKey, TMemRec, TSstIndex>::FindRemovedHugeBlobsAfterFreshCompaction(
             const TString& prefix,
             const TActorContext &ctx,
             const TIntrusivePtr<TFreshSegment> &freshSeg,

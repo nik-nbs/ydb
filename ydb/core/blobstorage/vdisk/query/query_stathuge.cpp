@@ -3,6 +3,7 @@
 #include <ydb/core/blobstorage/vdisk/common/vdisk_hugeblobctx.h>
 #include <ydb/core/blobstorage/vdisk/common/vdisk_response.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/hull_ds_all_snap.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 
 using namespace NKikimrServices;
 
@@ -34,18 +35,21 @@ namespace NKikimr {
             return NKikimrServices::TActivity::BS_LEVEL_INDEX_STAT_QUERY;
         }
 
+        template <class TSstIndex>
         THugeStatActor(
                 TIntrusivePtr<THullCtx> hullCtx,
                 const std::shared_ptr<THugeBlobCtx> &hugeBlobCtx,
                 const TActorId &parentId,
-                TLogoBlobsSnapshot &&logoBlobsSnap,
+                TLogoBlobsSnapshot<TSstIndex> &&logoBlobsSnap,
                 TEvBlobStorage::TEvVDbStat::TPtr &ev,
                 std::unique_ptr<TEvBlobStorage::TEvVDbStatResult> result)
             : TActorBootstrapped<THugeStatActor>()
-            , HullCtx(std::move(hullCtx))
+            , HullCtx(hullCtx)
             , HugeBlobCtx(hugeBlobCtx)
             , ParentId(parentId)
-            , LogoBlobsSnap(std::move(logoBlobsSnap))
+            , TraverseLogoBlobs([hullCtx = std::move(hullCtx), snap = std::move(logoBlobsSnap)](TAggr *aggr) mutable {
+                TraverseDbWithoutMerge(hullCtx, aggr, std::move(snap));
+            })
             , Ev(ev)
             , Result(std::move(result))
         {}
@@ -57,7 +61,8 @@ namespace NKikimr {
         TIntrusivePtr<THullCtx> HullCtx;
         std::shared_ptr<THugeBlobCtx> HugeBlobCtx;
         const TActorId ParentId;
-        TLogoBlobsSnapshot LogoBlobsSnap;
+        // traverses the LogoBlobs snapshot given at construction
+        std::function<void(TAggr*)> TraverseLogoBlobs;
         TEvBlobStorage::TEvVDbStat::TPtr Ev;
         std::unique_ptr<TEvBlobStorage::TEvVDbStatResult> Result;
     };
@@ -67,8 +72,6 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     class THugeStatActor::TAggr {
     public:
-        using TLevelSegment = ::NKikimr::TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>;
-        using TLevelSstPtr = typename TLevelSegment::TLevelSstPtr;
 
     private:
         // Info gathered per chunk
@@ -361,6 +364,7 @@ namespace NKikimr {
             Update(memRec, nullptr);
         }
 
+        template <class TLevelSstPtr>
         void UpdateLevel(const TLevelSstPtr &sstPtr,
                          const TKeyLogoBlob &key,
                          const TMemRecLogoBlob &memRec) {
@@ -388,21 +392,29 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     void THugeStatActor::CalculateUsedHugeChunks(IOutputStream &str, bool pretty) {
         TAggr aggr(str, HugeBlobCtx, pretty, HullCtx->ChunkSize);
-        TraverseDbWithoutMerge(HullCtx, &aggr, std::move(LogoBlobsSnap));
+        std::exchange(TraverseLogoBlobs, {})(&aggr);
     }
 
     ////////////////////////////////////////////////////////////////////////////
     // CreateHugeStatActor
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor *CreateHugeStatActor(
             TIntrusivePtr<THullCtx> hullCtx,
             const std::shared_ptr<THugeBlobCtx> &hugeBlobCtx,
             const TActorId &parentId,
-            TLogoBlobsSnapshot &&logoBlobsSnap,
+            TLogoBlobsSnapshot<TSstIndex> &&logoBlobsSnap,
             TEvBlobStorage::TEvVDbStat::TPtr &ev,
             std::unique_ptr<TEvBlobStorage::TEvVDbStatResult> result) {
         return new THugeStatActor(std::move(hullCtx), hugeBlobCtx, parentId, std::move(logoBlobsSnap),
             ev, std::move(result));
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor *CreateHugeStatActor<TSstIndex>(TIntrusivePtr<THullCtx>, const std::shared_ptr<THugeBlobCtx>&, \
+        const TActorId&, TLogoBlobsSnapshot<TSstIndex>&&, TEvBlobStorage::TEvVDbStat::TPtr&, \
+        std::unique_ptr<TEvBlobStorage::TEvVDbStatResult>);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

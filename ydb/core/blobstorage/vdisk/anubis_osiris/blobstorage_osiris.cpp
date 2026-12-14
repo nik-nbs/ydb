@@ -2,6 +2,7 @@
 #include <ydb/core/blobstorage/groupinfo/blobstorage_groupinfo_partlayout.h>
 #include <ydb/core/blobstorage/groupinfo/blobstorage_groupinfo_sets.h>
 #include <ydb/core/protos/blobstorage.pb.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 
 #define YDB_LOG_THIS_FILE_COMPONENT BS_SYNCER
 
@@ -35,9 +36,10 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TSaviour
     ////////////////////////////////////////////////////////////////////////////
-    template <class TFilter>
+    template <class TSstIndex, class TFilter>
     class TSaviour {
     public:
+        using TLogoBlobsSnapshot = ::NKikimr::TLogoBlobsSnapshot<TSstIndex>;
         using TIndexForwardIterator = typename TLogoBlobsSnapshot::TIndexForwardIterator;
 
         TSaviour(const TIntrusivePtr<THullCtx> &hullCtx,
@@ -136,7 +138,13 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // THullOsirisActor
     ////////////////////////////////////////////////////////////////////////////
-    class THullOsirisActor : public TActorBootstrapped<THullOsirisActor> {
+    template <class TSstIndex>
+    class THullOsirisActor : public TActorBootstrapped<THullOsirisActor<TSstIndex>> {
+        using TBase = TActorBootstrapped<THullOsirisActor<TSstIndex>>;
+        using TThis = THullOsirisActor;
+        using TBase::Become;
+        using TBase::Die;
+
 
         TIntrusivePtr<THullCtx> HullCtx;
         const ui64 ConfirmedLsn;
@@ -144,7 +152,7 @@ namespace NKikimr {
         const TActorId ParentId;
         const TActorId SkeletonId;
         std::shared_ptr<TLogoBlobFilterForOsiris> LogoBlobFilter;
-        TSaviour<TLogoBlobFilterForOsiris> Saviour;
+        TSaviour<TSstIndex, TLogoBlobFilterForOsiris> Saviour;
         ui64 InFly = 0;
         ui64 BlobsResurrected = 0;
         ui64 PartsResurrected = 0;
@@ -227,12 +235,11 @@ namespace NKikimr {
                 const TActorId &skeletonId,
                 TIntrusivePtr<TBlobStorageGroupInfo> groupInfo,
                 const THullCtxPtr& hullCtx,
-                TLogoBlobsSnapshot&& logoBlobsSnap,
+                TLogoBlobsSnapshot<TSstIndex>&& logoBlobsSnap,
                 NBarriers::TMemViewSnap barriersMemViewSnap,
                 ui64 confirmedLsn,
                 ui64 anubisOsirisMaxInFly)
-            : TActorBootstrapped<THullOsirisActor>()
-            , HullCtx(hullCtx)
+            : HullCtx(hullCtx)
             , ConfirmedLsn(confirmedLsn)
             , NotifyId(notifyId)
             , ParentId(parentId)
@@ -247,18 +254,26 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////////
     // CreateHullOsiris
     ////////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor *CreateHullOsiris(
             const TActorId &notifyId,
             const TActorId &parentId,
             const TActorId &skeletonId,
             TIntrusivePtr<TBlobStorageGroupInfo> groupInfo,
             const THullCtxPtr& hullCtx,
-            TLogoBlobsSnapshot&& logoBlobsSnap,
+            TLogoBlobsSnapshot<TSstIndex>&& logoBlobsSnap,
             NBarriers::TMemViewSnap barriersMemViewSnap,
             ui64 confirmedLsn,
             ui64 maxInFly) {
-        return new THullOsirisActor(notifyId, parentId, skeletonId, std::move(groupInfo), hullCtx,
+        return new THullOsirisActor<TSstIndex>(notifyId, parentId, skeletonId, std::move(groupInfo), hullCtx,
             std::move(logoBlobsSnap), std::move(barriersMemViewSnap), confirmedLsn, maxInFly);
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor *CreateHullOsiris<TSstIndex>(const TActorId&, const TActorId&, const TActorId&, \
+        TIntrusivePtr<TBlobStorageGroupInfo>, const THullCtxPtr&, TLogoBlobsSnapshot<TSstIndex>&&, \
+        NBarriers::TMemViewSnap, ui64, ui64);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

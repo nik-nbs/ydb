@@ -485,7 +485,7 @@ void RunVDiskGoesAwayTest() {
         } else if (recipientNodeId != nodeId) {
             return true;
         } else if (IActor *actor = runtime->GetActor(ev->GetRecipientRewrite()); !actor ||
-                !TypeName(*actor).EndsWith("::TSkeleton")) {
+                !TypeName(*actor).Contains("::TSkeleton<")) {
             return true;
         } else if (ev->GetTypeRewrite() == NPDisk::TEvLogResult::EventType) {
             skeletonId = ev->GetRecipientRewrite();

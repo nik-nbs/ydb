@@ -8,6 +8,7 @@
 #include <ydb/core/blobstorage/groupinfo/blobstorage_groupinfo_sets.h>
 #include <ydb/core/blobstorage/base/vdisk_sync_common.h>
 #include <ydb/core/blobstorage/vdisk/skeleton/blobstorage_takedbsnap.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 
 #define YDB_LOG_THIS_FILE_COMPONENT BS_SYNCER
 
@@ -18,7 +19,12 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TAnubisQuantumActor
     ////////////////////////////////////////////////////////////////////////////
-    class TAnubisQuantumActor : public TActorBootstrapped<TAnubisQuantumActor> {
+    template <class TSstIndex>
+    class TAnubisQuantumActor : public TActorBootstrapped<TAnubisQuantumActor<TSstIndex>> {
+        using TBase = TActorBootstrapped<TAnubisQuantumActor<TSstIndex>>;
+        using TThis = TAnubisQuantumActor;
+        using TBase::Become;
+        using TBase::Die;
 
         // TResult -- actor's result (status)
         struct TResult {
@@ -39,7 +45,7 @@ namespace NKikimr {
         const TActorId ParentId;
         const TActorId SkeletonId;
         TLogoBlobID Pos; // start position
-        TLogoBlobsSnapshot LogoBlobsSnap;
+        TLogoBlobsSnapshot<TSstIndex> LogoBlobsSnap;
         TBarriersSnapshot BarriersSnap;
         TResult Result;
         ui32 MessagesSentToPeers = 0;
@@ -57,7 +63,7 @@ namespace NKikimr {
         ////////////////////////////////////////////////////////////////////////
         void Bootstrap(const TActorContext &ctx) {
             // prepare a list of candidates
-            std::unique_ptr<IActor> finder(CreateAnubisCandidatesFinder(HullCtx, ctx.SelfID, Pos, std::move(LogoBlobsSnap),
+            std::unique_ptr<IActor> finder(CreateAnubisCandidatesFinder<TSstIndex>(HullCtx, ctx.SelfID, Pos, std::move(LogoBlobsSnap),
                     std::move(BarriersSnap)));
             TActorId aid = RunInBatchPool(ctx, finder.release());
             ActiveActors.Insert(aid, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
@@ -244,11 +250,10 @@ namespace NKikimr {
                             const TActorId &parentId,
                             const TActorId &skeletonId,
                             const TLogoBlobID &pos,
-                            TLogoBlobsSnapshot &&logoBlobsSnap,
+                            TLogoBlobsSnapshot<TSstIndex> &&logoBlobsSnap,
                             TBarriersSnapshot &&barriersSnap,
                             ui64 anubisOsirisMaxInFly)
-            : TActorBootstrapped<TAnubisQuantumActor>()
-            , HullCtx(hullCtx)
+            : HullCtx(hullCtx)
             , QueueActorMapPtr(queueActorMapPtr)
             , ParentId(parentId)
             , SkeletonId(skeletonId)
@@ -264,7 +269,13 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TAnubis
     ////////////////////////////////////////////////////////////////////////////
-    class TAnubis : public TActorBootstrapped<TAnubis> {
+    template <class TSstIndex>
+    class TAnubis : public TActorBootstrapped<TAnubis<TSstIndex>> {
+        using TBase = TActorBootstrapped<TAnubis<TSstIndex>>;
+        using TThis = TAnubis;
+        using TBase::Become;
+        using TBase::Die;
+
         TIntrusivePtr<THullCtx> HullCtx;
         const TIntrusivePtr<TBlobStorageGroupInfo> GInfo;
         // mapping from TVDiskIdShort to proxy
@@ -298,10 +309,10 @@ namespace NKikimr {
             NextRound(ctx);
         }
 
-        void Handle(TEvTakeHullSnapshotResult::TPtr &ev, const TActorContext &ctx) {
+        void Handle(typename TEvTakeHullSnapshotResult<TSstIndex>::TPtr &ev, const TActorContext &ctx) {
             Become(&TThis::QuantumStateFunc);
             auto &snap = ev->Get()->Snap;
-            auto a = std::make_unique<TAnubisQuantumActor>(HullCtx, QueueActorMapPtr, ctx.SelfID, SkeletonId, Pos,
+            auto a = std::make_unique<TAnubisQuantumActor<TSstIndex>>(HullCtx, QueueActorMapPtr, ctx.SelfID, SkeletonId, Pos,
                     std::move(snap.LogoBlobsSnap), std::move(snap.BarriersSnap), AnubisOsirisMaxInFly);
             auto aid = ctx.Register(a.release());
             ActiveActors.Insert(aid, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
@@ -355,7 +366,7 @@ namespace NKikimr {
 
 
         STRICT_STFUNC(WaitForSnapshotStateFunc,
-                      HFunc(TEvTakeHullSnapshotResult, Handle)
+                      HTemplFunc(TEvTakeHullSnapshotResult<TSstIndex>, Handle)
                       HFunc(NMon::TEvHttpInfo, Handle)
                       HFunc(TEvents::TEvPoisonPill, HandlePoison)
                       )
@@ -377,8 +388,7 @@ namespace NKikimr {
                 const TActorId &skeletonId,
                 ui32 replInterconnectChannel,
                 ui64 anubisOsirisMaxInFly)
-            : TActorBootstrapped<TAnubis>()
-            , HullCtx(hullCtx)
+            : HullCtx(hullCtx)
             , GInfo(ginfo)
             , ParentId(parentId)
             , SkeletonId(skeletonId)
@@ -390,14 +400,22 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // ANUBIS ACTOR CREATOR
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor* CreateAnubis(const TIntrusivePtr<THullCtx> &hullCtx,
                          const TIntrusivePtr<TBlobStorageGroupInfo> &ginfo,
                          const TActorId &parentId,
                          const TActorId &skeletonId,
                          ui32 replInterconnectChannel,
                          ui64 anubisOsirisMaxInFly) {
-        return new TAnubis(hullCtx, ginfo, parentId, skeletonId, replInterconnectChannel, anubisOsirisMaxInFly);
+        return new TAnubis<TSstIndex>(hullCtx, ginfo, parentId, skeletonId, replInterconnectChannel,
+            anubisOsirisMaxInFly);
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor* CreateAnubis<TSstIndex>(const TIntrusivePtr<THullCtx>&, const TIntrusivePtr<TBlobStorageGroupInfo>&, \
+        const TActorId&, const TActorId&, ui32, ui64);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 
 } // NKikimr

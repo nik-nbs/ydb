@@ -25,14 +25,19 @@ namespace NKikimr {
         static constexpr ui32 HullCompLevel0MaxSstsAtOnce = 8u;
         static constexpr ui32 HullCompSortedPartsNum = 8u;
         static constexpr bool Level0UseDreg = true;
-        using TStrategy = ::NKikimr::NHullComp::TStrategy<TKeyLogoBlob, TMemRecLogoBlob>;
-        using TStrategyEmergency = ::NKikimr::NHullComp::TStrategyEmergency<TKeyLogoBlob, TMemRecLogoBlob>;
-        using TStrategyExplicit = ::NKikimr::NHullComp::TStrategyExplicit<TKeyLogoBlob, TMemRecLogoBlob>;
-        using TStrategyFreeSpace = ::NKikimr::NHullComp::TStrategyFreeSpace<TKeyLogoBlob, TMemRecLogoBlob>;
-        using TStrategySqueeze = ::NKikimr::NHullComp::TStrategySqueeze<TKeyLogoBlob, TMemRecLogoBlob>;
-        using TTask = ::NKikimr::NHullComp::TTask<TKeyLogoBlob, TMemRecLogoBlob>;
-        using TUtils = ::NKikimr::NHullComp::TUtils<TKeyLogoBlob, TMemRecLogoBlob>;
-        using TLeveledSstsIterator = TLeveledSsts<TKeyLogoBlob, TMemRecLogoBlob>::TIterator;
+        using TSstIndex = TTwoLevelLogoBlobSstIndex;
+        using THullDs = ::NKikimr::THullDs<TSstIndex>;
+        using TLogoBlobsDs = ::NKikimr::TLogoBlobsDs<TSstIndex>;
+        using TLogoBlobsSst = ::NKikimr::TLogoBlobsSst<TSstIndex>;
+        using TLogoBlobsSstPtr = ::NKikimr::TLogoBlobsSstPtr<TSstIndex>;
+        using TStrategy = ::NKikimr::NHullComp::TStrategy<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
+        using TStrategyEmergency = ::NKikimr::NHullComp::TStrategyEmergency<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
+        using TStrategyExplicit = ::NKikimr::NHullComp::TStrategyExplicit<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
+        using TStrategyFreeSpace = ::NKikimr::NHullComp::TStrategyFreeSpace<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
+        using TStrategySqueeze = ::NKikimr::NHullComp::TStrategySqueeze<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
+        using TTask = ::NKikimr::NHullComp::TTask<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
+        using TUtils = ::NKikimr::NHullComp::TUtils<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
+        using TLeveledSstsIterator = TLeveledSsts<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>::TIterator;
 
         void RunInActorContext(std::function<void()> callback) {
             class TRunner : public TActor<TRunner> {
@@ -57,8 +62,8 @@ namespace NKikimr {
             runtime.Send(new IEventHandle(actor, {}, new TEvents::TEvWakeup));
         }
 
-        template<class TKey, class TMemRec>
-        NHullComp::EAction SelectInActorContext(NHullComp::TStrategy<TKey, TMemRec>& strategy) {
+        template<class TKey, class TMemRec, class TSstIndex>
+        NHullComp::EAction SelectInActorContext(NHullComp::TStrategy<TKey, TMemRec, TSstIndex>& strategy) {
             NHullComp::EAction action = NHullComp::ActNothing;
             RunInActorContext([&] { action = strategy.Select(); });
             return action;
@@ -249,17 +254,18 @@ namespace NKikimr {
             runtime.GetLogSettings(0)->Append(NKikimrServices::EServiceKikimr_MIN, NKikimrServices::EServiceKikimr_MAX,
                 NKikimrServices::EServiceKikimr_Name);
             const auto recipient = runtime.AllocateEdgeActor();
-            auto check = [&]<class TKey, class TMemRec>(auto& index, const TKey& key, const TMemRec& memRec) {
+            auto check = [&]<class TKey, class TMemRec, class TDbSstIndex>(TLevelIndex<TKey, TMemRec, TDbSstIndex>& index,
+                    const TKey& key, const TMemRec& memRec) {
                 const i64 beforeWrites = indexBytes->Val();
                 index.PutToFresh(1, key, memRec);
                 std::unique_ptr<IActor> selector(NHullComp::CreateSelectorActor(false, *env.Ds, index, params,
-                    recipient, std::make_unique<NHullComp::TTask<TKey, TMemRec>>(), false));
+                    recipient, std::make_unique<NHullComp::TTask<TKey, TMemRec, TDbSstIndex>>(), false));
 
                 env.Contexts.RetireFresh(index);
 
                 UNIT_ASSERT_VALUES_EQUAL(indexBytes->Val(), beforeWrites);
                 runtime.Register(selector.release());
-                const auto selected = runtime.GrabEdgeEvent<NHullComp::TSelected<TKey, TMemRec>>(recipient);
+                const auto selected = runtime.GrabEdgeEvent<NHullComp::TSelected<TKey, TMemRec, TDbSstIndex>>(recipient);
                 const auto action = selected->Get()->Action;
                 UNIT_ASSERT_C(action == NHullComp::ActNothing, NHullComp::ActionToStr(action));
             };
@@ -340,7 +346,7 @@ namespace NKikimr {
 
         Y_UNIT_TEST(Test1) {
             STR << "Building LevelIndex\n";
-            TIntrusivePtr<THullDs> ds = NTest::GenerateDs_17Level_Logs();
+            TIntrusivePtr<THullDs> ds = NTest::GenerateDs_17Level_Logs<TSstIndex>();
             STR << "Taking Snapshot\n";
             auto snap = ds->GetIndexSnapshot();
 
@@ -349,7 +355,7 @@ namespace NKikimr {
             TIntrusivePtr<TBarriersSnapshot::TBarriersEssence> barriersEssence =
                 snap.BarriersSnap.CreateEssence(snap.HullCtx);
             RunInActorContext([&] {
-                NHullComp::TStrategyStorageRatio<TKeyLogoBlob, TMemRecLogoBlob>
+                NHullComp::TStrategyStorageRatio<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>
                     (snap.HullCtx, snap.LogoBlobsSnap, std::move(barriersEssence), true).Work();
             });
 
@@ -386,7 +392,7 @@ namespace NKikimr {
                 Ds->LogoBlobs = MakeIntrusive<TLogoBlobsDs>(Ctx.GetLevelIndexSettings(), Arena);
                 for (ui32 i = 0; i < nSortedLevels; ++i) {
                     Ds->LogoBlobs->CurSlice->SortedLevels.push_back(
-                        TSortedLevel<TKeyLogoBlob, TMemRecLogoBlob>(TKeyLogoBlob()));
+                        TSortedLevel<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>(TKeyLogoBlob()));
                 }
                 Ds->Blocks = MakeIntrusive<TBlocksDs>(Ctx.GetLevelIndexSettings(), Arena);
                 Ds->Barriers = MakeIntrusive<TBarriersDs>(Ctx.GetLevelIndexSettings(), Arena);
@@ -1188,7 +1194,7 @@ namespace NKikimr {
             // What a compaction of the whole Level 0 leaves: Level 0 empty, its output on a sorted level.
             TLogoBlobsSstPtr CompactLevel0(ui32 levelIdx, std::vector<TRecord> output, ui32 chunkIdx) {
                 auto& level0 = Hull.Ds->LogoBlobs->CurSlice->Level0;
-                level0.Segs = MakeIntrusive<TUnorderedLevelSegments<TKeyLogoBlob, TMemRecLogoBlob>>(Hull.Ctx.GetVCtx());
+                level0.Segs = MakeIntrusive<TUnorderedLevelSegments<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>>(Hull.Ctx.GetVCtx());
                 return PutLevel(levelIdx, std::move(output), chunkIdx);
             }
 

@@ -72,89 +72,12 @@ namespace NKikimr {
     };
 
     ////////////////////////////////////////////////////////////////////////////
-    // TLogoBlobSstIndex::TIterator: the iterator of whichever form the index holds
-    ////////////////////////////////////////////////////////////////////////////
-    class TLogoBlobSstIndex::TIterator {
-        using TIterators = std::variant<
-            TTwoLevelLogoBlobSstIndex::TIterator,
-            TPackedLogoBlobSstIndex::TIterator>;
-
-        TIterators It; // default: an iterator over no index, i.e. invalid
-
-        // Not std::visit: libc++ dispatches through a function-pointer table that the compiler does not always fold
-        // away (4x slower scans in a benchmark). Not std::get either: the variant is never valueless (no iterator
-        // constructor throws), and with Y_ASSUME saying so the compiler tests the stored index once, with no throw path.
-        template <class TFunc>
-        decltype(auto) Visit(TFunc&& f) const {
-            static_assert(std::variant_size_v<TIterators> == 2);
-            Y_ASSUME(std::get_if<0>(&It) || std::get_if<1>(&It));
-            if (const auto* it = std::get_if<0>(&It)) {
-                return f(*it);
-            }
-            return f(*std::get_if<1>(&It));
-        }
-
-        template <class TFunc>
-        decltype(auto) Visit(TFunc&& f) {
-            static_assert(std::variant_size_v<TIterators> == 2);
-            Y_ASSUME(std::get_if<0>(&It) || std::get_if<1>(&It));
-            if (auto* it = std::get_if<0>(&It)) {
-                return f(*it);
-            }
-            return f(*std::get_if<1>(&It));
-        }
-
-    public:
-        TIterator() = default;
-
-        TIterator(const TLogoBlobSstIndex* index)
-            : It(std::visit([](const auto& form) { return TIterators(&form); }, index->Form))
-        {}
-
-        bool Valid() const {
-            return Visit([](const auto& it) { return it.Valid(); });
-        }
-
-        void Next() {
-            Visit([](auto& it) { it.Next(); });
-        }
-
-        void Prev() {
-            Visit([](auto& it) { it.Prev(); });
-        }
-
-        TKeyLogoBlob GetCurKey() const {
-            return Visit([](const auto& it) { return it.GetCurKey(); });
-        }
-
-        TMemRecLogoBlob GetMemRec() const {
-            return Visit([](const auto& it) { return it.GetMemRec(); });
-        }
-
-        void SeekToFirst() {
-            Visit([](auto& it) { it.SeekToFirst(); });
-        }
-
-        void SeekToLast() {
-            Visit([](auto& it) { it.SeekToLast(); });
-        }
-
-        void Seek(const TKeyLogoBlob& key) {
-            Visit([&](auto& it) { it.Seek(key); });
-        }
-
-        bool operator == (const TIterator& it) const {
-            return It == it.It;
-        }
-    };
-
-    ////////////////////////////////////////////////////////////////////////////
     // TLevelSegment::TMemIterator
     //
     // Value-type iterator over one SST: the index iterator plus what needs the segment (outbound, lsn)
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TLevelSegment<TKey, TMemRec>::TMemIterator {
+    template <class TKey, class TMemRec, class TSstIndex>
+    class TLevelSegment<TKey, TMemRec, TSstIndex>::TMemIterator {
     protected:
         const TLevelSegment *Segment = nullptr;
         typename TIndex::TIterator It; // default: invalid
@@ -164,7 +87,7 @@ namespace NKikimr {
 
         explicit TMemIterator(const TLevelSegment *segment)
             : Segment(segment)
-            , It(&segment->Index)
+            , It(&*segment->Index)
         {}
 
         bool Valid() const {

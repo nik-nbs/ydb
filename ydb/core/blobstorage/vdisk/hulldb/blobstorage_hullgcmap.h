@@ -12,12 +12,12 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // GC map - we build a map of keys subject for garbage collection
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
     class TGcMap : public TThrRefBase {
     public:
-        typedef ::NKikimr::TLevelIndex<TKey, TMemRec> TLevelIndex;
-        typedef ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec> TLevelIndexSnapshot;
-        typedef ::NKikimr::TGcMap<TKey, TMemRec> TThis;
+        typedef ::NKikimr::TLevelIndex<TKey, TMemRec, TSstIndex> TLevelIndex;
+        typedef ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex> TLevelIndexSnapshot;
+        typedef ::NKikimr::TGcMap<TKey, TMemRec, TSstIndex> TThis;
         typedef ::NKikimr::TIndexRecordMerger<TKey, TMemRec> TIndexRecordMerger;
         typedef typename TLevelIndexSnapshot::TForwardIterator TLevelIt;
 
@@ -172,12 +172,12 @@ namespace NKikimr {
     };
 
 
-    template <class TKey, class TMemRec>
-    TIntrusivePtr<TGcMap<TKey, TMemRec>> CreateGcMap(
+    template <class TKey, class TMemRec, class TSstIndex>
+    TIntrusivePtr<TGcMap<TKey, TMemRec, TSstIndex>> CreateGcMap(
                 TIntrusivePtr<THullCtx> hullCtx,
                 ui64 incomingElementsApproximation,
                 bool allowGarbageCollection) {
-        return new TGcMap<TKey, TMemRec>(std::move(hullCtx), incomingElementsApproximation, allowGarbageCollection);
+        return new TGcMap<TKey, TMemRec, TSstIndex>(std::move(hullCtx), incomingElementsApproximation, allowGarbageCollection);
     }
 
 } // NKikimr

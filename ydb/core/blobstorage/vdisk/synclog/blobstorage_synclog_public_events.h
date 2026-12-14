@@ -6,8 +6,10 @@
 #include <ydb/core/blobstorage/base/blobstorage_syncstate.h>
 #include <ydb/core/blobstorage/vdisk/common/vdisk_pdiskctx.h>
 #include <ydb/core/blobstorage/vdisk/common/vdisk_lsnmngr.h>
-#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_it.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/base/hullbase_logoblob.h>
+
+#include <functional>
 
 namespace NKikimr {
     namespace NSyncLog {
@@ -61,14 +63,25 @@ namespace NKikimr {
         struct TEvSyncLogPutSst :
             public TEventLocal<TEvSyncLogPutSst, TEvBlobStorage::EvSyncLogPutSst>
         {
-            using TLevelSegment = NKikimr::TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>;
-            using TLevelSegmentPtr = TIntrusivePtr<TLevelSegment>;
+            using TRecordCallback = std::function<void(const TKeyLogoBlob&, const TMemRecLogoBlob&)>;
 
-            TEvSyncLogPutSst(TLevelSegmentPtr levelSegment)
-                : LevelSegment(std::move(levelSegment))
+            // the SyncLog does not depend on the SST index form, so it gets the SST as its LSN range and records
+            template <class TSstIndex>
+            explicit TEvSyncLogPutSst(TIntrusivePtr<TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>> levelSegment)
+                : FirstLsn(levelSegment->Info.FirstLsn)
+                , LastLsn(levelSegment->Info.LastLsn)
+                , ForEachRecord([seg = std::move(levelSegment)](const TRecordCallback& callback) {
+                    typename TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>::TMemIterator it(seg.Get());
+                    for (it.SeekToFirst(); it.Valid(); it.Next()) {
+                        callback(it.GetCurKey(), it.GetMemRec());
+                    }
+                })
             {}
 
-            TLevelSegmentPtr LevelSegment;
+            const ui64 FirstLsn;
+            const ui64 LastLsn;
+            // calls the callback for every record of the SST in key order
+            const std::function<void(const TRecordCallback&)> ForEachRecord;
         };
 
         ////////////////////////////////////////////////////////////////////////////

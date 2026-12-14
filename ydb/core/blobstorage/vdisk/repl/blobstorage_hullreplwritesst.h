@@ -8,11 +8,7 @@
 
 namespace NKikimr {
 
-    class TReplSstStreamWriter
-    {
-        using TWriter = TLogoBlobsSst::TWriter;
-
-    public:
+    struct TReplSstStreamWriterBase {
         struct TRecoveredBlobInfo {
             TLogoBlobID Id;
             TRope Data;
@@ -65,11 +61,17 @@ namespace NKikimr {
             FLUSH_CHUNK,
             FLUSH_LAST_CHUNK,
         };
+    };
+
+    template <class TSstIndex>
+    class TReplSstStreamWriter : public TReplSstStreamWriterBase {
+        using TWriter = typename TLogoBlobsSst<TSstIndex>::TWriter;
+        using TEvAddBulkSst = ::NKikimr::TEvAddBulkSst<TSstIndex>;
 
     public:
         TReplSstStreamWriter(
                 std::shared_ptr<TReplCtx> replCtx,
-                TIntrusivePtr<THullDs> hullDs)
+                TIntrusivePtr<THullDs<TSstIndex>> hullDs)
             : ReplCtx(std::move(replCtx))
             , HullDs(std::move(hullDs))
             , State(EState::STOPPED)
@@ -289,14 +291,14 @@ namespace NKikimr {
             const auto& conclusion = Writer->GetConclusion();
             TVector<ui32> usedChunks = conclusion.UsedChunks;
             PendingCommitMsg = std::make_unique<TEvAddBulkSst>(TVector<ui32>(ReservedChunks.begin(), ReservedChunks.end()),
-                    std::move(usedChunks), TLogoBlobsSstPtr(conclusion.LevelSegment), NumRecoveredBlobs);
+                    std::move(usedChunks), TLogoBlobsSstPtr<TSstIndex>(conclusion.LevelSegment), NumRecoveredBlobs);
             Writer.reset();
             State = EState::COMMIT_PENDING;
         }
 
     private:
         std::shared_ptr<TReplCtx> ReplCtx;
-        TIntrusivePtr<THullDs> HullDs;
+        TIntrusivePtr<THullDs<TSstIndex>> HullDs;
         TLogoBlobID PrevID;
         EState State;
         EOutputState OutputState;

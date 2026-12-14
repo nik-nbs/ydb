@@ -2,6 +2,7 @@
 #include "query_statalgo.h"
 #include <ydb/core/blobstorage/vdisk/common/vdisk_response.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/hull_ds_all.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 
 using namespace NKikimrServices;
 
@@ -38,7 +39,8 @@ namespace NKikimr {
             return NKikimrServices::TActivity::BS_LEVEL_INDEX_STAT_QUERY;
         }
 
-        TTabletStatActor(const THullDs &hullDs,
+        template <class TSstIndex>
+        TTabletStatActor(const THullDs<TSstIndex> &hullDs,
                          const TActorId &parentId,
                          TEvBlobStorage::TEvVDbStat::TPtr &ev,
                          std::unique_ptr<TEvBlobStorage::TEvVDbStatResult> result)
@@ -47,7 +49,9 @@ namespace NKikimr {
             , ParentId(parentId)
             , BarriersMemViewSnap(hullDs.Barriers->GetMemViewSnapshot())
             , BlocksSnap(hullDs.Blocks->GetIndexSnapshot())
-            , LogoBlobsSnap(hullDs.LogoBlobs->GetIndexSnapshot())
+            , TraverseLogoBlobs([hullCtx = hullDs.HullCtx, snap = hullDs.LogoBlobs->GetIndexSnapshot()](TAggr *aggr) mutable {
+                TraverseDbWithoutMerge(hullCtx, aggr, std::move(snap));
+            })
             , Ev(ev)
             , Result(std::move(result))
         {}
@@ -60,7 +64,8 @@ namespace NKikimr {
         const TActorId ParentId;
         NBarriers::TMemViewSnap BarriersMemViewSnap;
         TBlocksSnapshot BlocksSnap;
-        TLogoBlobsSnapshot LogoBlobsSnap;
+        // traverses the LogoBlobs snapshot taken at construction
+        std::function<void(TAggr*)> TraverseLogoBlobs;
         TEvBlobStorage::TEvVDbStat::TPtr Ev;
         std::unique_ptr<TEvBlobStorage::TEvVDbStatResult> Result;
     };
@@ -70,8 +75,6 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     class TTabletStatActor::TAggr {
     public:
-        using TLevelSegment = ::NKikimr::TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>;
-        using TLevelSstPtr = typename TLevelSegment::TLevelSstPtr;
 
     private:
         using TChannelLevel = std::tuple<ui32, TString>; // channel + level_name
@@ -125,6 +128,7 @@ namespace NKikimr {
             Update(segName, key, memRec);
         }
 
+        template <class TLevelSstPtr>
         void UpdateLevel(const TLevelSstPtr &sstPtr,
                          const TKeyLogoBlob &key,
                          const TMemRecLogoBlob &memRec) {
@@ -353,17 +357,24 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     void TTabletStatActor::ProcessLogoBlobs(IOutputStream &str, ui64 tabletId, bool pretty) {
         TAggr aggr(str, tabletId, pretty, TIngress::IngressMode(HullCtx->VCtx->Top->GType));
-        TraverseDbWithoutMerge(HullCtx, &aggr, std::move(LogoBlobsSnap));
+        std::exchange(TraverseLogoBlobs, {})(&aggr);
     }
 
     ////////////////////////////////////////////////////////////////////////////
     // CreateTabletStatActor
     ////////////////////////////////////////////////////////////////////////////
-    IActor *CreateTabletStatActor(const THullDs &hullDs,
+    template <class TSstIndex>
+    IActor *CreateTabletStatActor(const THullDs<TSstIndex> &hullDs,
                                   const TActorId &parentId,
                                   TEvBlobStorage::TEvVDbStat::TPtr &ev,
                                   std::unique_ptr<TEvBlobStorage::TEvVDbStatResult> result) {
         return new TTabletStatActor(hullDs, parentId, ev, std::move(result));
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor *CreateTabletStatActor<TSstIndex>(const THullDs<TSstIndex>&, const TActorId&, \
+        TEvBlobStorage::TEvVDbStat::TPtr&, std::unique_ptr<TEvBlobStorage::TEvVDbStatResult>);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

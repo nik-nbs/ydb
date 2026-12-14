@@ -1,4 +1,5 @@
 #include "blobstorage_anubisfinder.h"
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 
 #define YDB_LOG_THIS_FILE_COMPONENT NKikimrServices::BS_SYNCER
 
@@ -9,12 +10,12 @@ namespace NKikimr {
     // before the end of the database via provided TStopper. We use it split
     // a whole job to a number of quantums.
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec, class TStopper>
+    template <class TKey, class TMemRec, class TSstIndex, class TStopper>
     class TLevelSliceSnapshotForwardIteratorWithStopper
-        : public ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>::TForwardIterator
+        : public ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>::TForwardIterator
     {
     public:
-        using TLevelIndexSnapshot = typename ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>;
+        using TLevelIndexSnapshot = typename ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>;
         using TBase = typename TLevelIndexSnapshot::TForwardIterator;
 
         TLevelSliceSnapshotForwardIteratorWithStopper(TStopper *stopper,
@@ -42,8 +43,10 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TAnubisCandidatesFinder
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     class TAnubisCandidatesFinder {
     public:
+        using TLogoBlobsSnapshot = ::NKikimr::TLogoBlobsSnapshot<TSstIndex>;
         using TLogoBlobsIt = typename TLogoBlobsSnapshot::TForwardIterator;
         using TIndexRecordMerger = ::NKikimr::TIndexRecordMerger<TKeyLogoBlob, TMemRecLogoBlob>;
 
@@ -92,7 +95,11 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TAnubisCandidatesFinderActor
     ////////////////////////////////////////////////////////////////////////////
-    class TAnubisCandidatesFinderActor : public TActorBootstrapped<TAnubisCandidatesFinderActor> {
+    template <class TSstIndex>
+    class TAnubisCandidatesFinderActor : public TActorBootstrapped<TAnubisCandidatesFinderActor<TSstIndex>> {
+        using TThis = TAnubisCandidatesFinderActor;
+        using TLogoBlobsSnapshot = ::NKikimr::TLogoBlobsSnapshot<TSstIndex>;
+
         TIntrusivePtr<THullCtx> HullCtx;
         TActiveActors ActiveActors;
         const TActorId ParentId;
@@ -103,7 +110,7 @@ namespace NKikimr {
         friend class TActorBootstrapped<TAnubisCandidatesFinderActor>;
 
         void Bootstrap(const TActorContext &ctx) {
-            TAnubisCandidatesFinder finder(HullCtx, Pos, std::move(LogoBlobsSnap), std::move(BarriersSnap));
+            TAnubisCandidatesFinder<TSstIndex> finder(HullCtx, Pos, std::move(LogoBlobsSnap), std::move(BarriersSnap));
             TAnubisCandidates res = finder.FindCandidates();
 
             YDB_LOG_INFO_CTX(ctx, VDISKP(HullCtx->VCtx->VDiskLogPrefix, "TAnubisCandidatesFinderActor actor: %s", res.ToString().data()));
@@ -122,8 +129,7 @@ namespace NKikimr {
                                      const TLogoBlobID &pos,
                                      TLogoBlobsSnapshot &&logoBlobsSnap,
                                      TBarriersSnapshot &&barriersSnap)
-            : TActorBootstrapped<TAnubisCandidatesFinderActor>()
-            , HullCtx(hullCtx)
+            : HullCtx(hullCtx)
             , ParentId(parentId)
             , Pos(pos)
             , LogoBlobsSnap(std::move(logoBlobsSnap))
@@ -134,15 +140,22 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // CreateAnubisCandidatesFinder
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor *CreateAnubisCandidatesFinder(
                 const TIntrusivePtr<THullCtx> &hullCtx,
                 const TActorId &parentId,
                 const TLogoBlobID &pos,
-                TLogoBlobsSnapshot &&logoBlobsSnap,
+                TLogoBlobsSnapshot<TSstIndex> &&logoBlobsSnap,
                 TBarriersSnapshot &&barriersSnap) {
-        return new TAnubisCandidatesFinderActor(hullCtx, parentId, pos, std::move(logoBlobsSnap),
+        return new TAnubisCandidatesFinderActor<TSstIndex>(hullCtx, parentId, pos, std::move(logoBlobsSnap),
                 std::move(barriersSnap));
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor *CreateAnubisCandidatesFinder<TSstIndex>(const TIntrusivePtr<THullCtx>&, const TActorId&, \
+        const TLogoBlobID&, TLogoBlobsSnapshot<TSstIndex>&&, TBarriersSnapshot&&);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 
 } // NKikimr
