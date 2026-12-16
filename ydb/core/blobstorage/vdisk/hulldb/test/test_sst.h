@@ -14,12 +14,13 @@ namespace NKikimr::NTest {
             ui64 lsn = 1)
     {
         auto sst = MakeIntrusive<TLevelSegment<TKey, TMemRec>>(vctx);
-        sst->LoadedIndex = std::move(index);
+        const ui64 items = index.size();
+        sst->LoadLinearIndex(std::move(index));
         for (const auto& part : outbound) {
             sst->LoadedOutbound.push_back(part);
         }
         sst->AssignedSstId = id;
-        sst->Info.Items = sst->LoadedIndex.size();
+        sst->Info.Items = items;
         sst->Info.FirstLsn = sst->Info.LastLsn = lsn;
         sst->Info.CTime = creationTime;
         return sst;

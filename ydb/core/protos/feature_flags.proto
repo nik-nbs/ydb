@@ -229,4 +229,6 @@ message TFeatureFlags {
     // Skip StorageRatio calculation at compaction rank >= 10 while continuing compaction selection.
     optional bool EnableHullCompStorageRatioHighRankSkip = 365 [default = false];
     optional bool EnableCoroutineCompactionSelector = 379 [default = false];
+    // Selects the packed in-memory LogoBlob SST index at VDisk startup; the on-disk format is unchanged.
+    optional bool EnableVDiskPackedSstIndex = 435 [default = false, (RequireRestart) = true];
 }
