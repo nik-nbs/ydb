@@ -480,6 +480,17 @@ namespace NKikimr::NStorage {
             vdiskConfig->UseFreshLogoBlobBTree = orderNumber < btreeLeadingDisks;
             vdiskConfig->UseHeapAllocator = Cfg->FeatureFlags->GetEnableVDiskHeapAllocator()
                 && orderNumber < numLeadingDisks;
+            switch (Cfg->BlobStorageConfig->GetVDiskLogoBlobSstIndexForm()) {
+                case NKikimrConfig::TBlobStorageConfig::SPLIT:
+                    vdiskConfig->SstIndexFormPolicy = ESstIndexFormPolicy::Split;
+                    break;
+                case NKikimrConfig::TBlobStorageConfig::STEP_LOW:
+                    vdiskConfig->SstIndexFormPolicy = ESstIndexFormPolicy::StepLow;
+                    break;
+                case NKikimrConfig::TBlobStorageConfig::PACKED:
+                    vdiskConfig->SstIndexFormPolicy = ESstIndexFormPolicy::Packed;
+                    break;
+            }
 
             // issue initial report to whiteboard before creating actor to avoid races
             Send(WhiteboardId, new NNodeWhiteboard::TEvWhiteboard::TEvVDiskStateUpdate(vdiskId, groupInfo->GetStoragePoolName(),

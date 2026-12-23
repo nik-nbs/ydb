@@ -400,6 +400,15 @@ message TBlobStorageConfig {
 
     // The first N VDisks by group order use the Fresh LogoBlob B+ tree on startup. A pool may override N.
     optional uint32 VDiskFreshLogoBlobBTreeNumLeadingDisks = 17 [default = 0];
+
+    // The layout of LogoBlob SST indexes in VDisk memory. The on-disk format does not depend on it, so it can be changed
+    // either way. Applied when a VDisk starts; running VDisks are not restarted.
+    enum EVDiskLogoBlobSstIndexForm {
+        SPLIT = 0;    // two uncoded levels, Step split between them; smallest uncoded form for dense keys (DataShard)
+        STEP_LOW = 1; // two uncoded levels, Step in the per-blob record; for sparse keys (NBS)
+        PACKED = 2;   // bit-packed columns: several times less memory for more CPU
+    }
+    optional EVDiskLogoBlobSstIndexForm VDiskLogoBlobSstIndexForm = 18 [default = SPLIT];
 }
 
 message TSelfManagementConfig {

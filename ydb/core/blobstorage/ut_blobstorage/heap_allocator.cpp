@@ -27,7 +27,8 @@ namespace {
 
     public:
         TWorkload(bool enableHeapAllocator, ui64 seed, ui32 restartsPerCheckpoint = 1,
-                bool freezeKeeperEntryPoint = false, ui64 pdiskChunkSize = 0)
+                bool freezeKeeperEntryPoint = false, ui64 pdiskChunkSize = 0,
+                std::optional<NKikimrConfig::TBlobStorageConfig::EVDiskLogoBlobSstIndexForm> sstIndexForm = {})
             : RestartsPerCheckpoint(restartsPerCheckpoint)
             , Env{{
                     .NodeCount = 1,
@@ -36,6 +37,7 @@ namespace {
                     .MinHugeBlobInBytes = 4096,
                     .PDiskChunkSize = pdiskChunkSize,
                     .VDiskHeapAllocatorNumLeadingDisks = Max<ui32>(),
+                    .VDiskLogoBlobSstIndexForm = sstIndexForm,
                 }}
             , Rng(seed)
         {
@@ -1033,5 +1035,27 @@ Y_UNIT_TEST_SUITE(VDiskHeapAllocator) {
         write(8);
         UNIT_ASSERT(StripeHeapUsedBytes(env, groupId)[0] > used[0]);
         UNIT_ASSERT(CheckLocalParts(env, groupId, 0, blobs) > numPartsDisabled);
+    }
+}
+
+// The workload above on VDisks whose LogoBlob SST indexes take the forms other than the default one. The form picks the
+// TSkeleton instantiation, so local recovery loads SSTs, compaction writes them and queries read them in that form,
+// across restarts, compactions and garbage collection.
+Y_UNIT_TEST_SUITE(VDiskLogoBlobSstIndexForm) {
+    void RunForm(NKikimrConfig::TBlobStorageConfig::EVDiskLogoBlobSstIndexForm form) {
+        for (ui64 seed = 1; seed <= 3; ++seed) {
+            TWorkload(false, seed, 1, false, 0, form).Run();
+        }
+        for (ui64 seed = 1; seed <= 2; ++seed) {
+            TWorkload(true, seed, 1, false, 0, form).Run();
+        }
+    }
+
+    Y_UNIT_TEST(StepLow) {
+        RunForm(NKikimrConfig::TBlobStorageConfig::STEP_LOW);
+    }
+
+    Y_UNIT_TEST(Packed) {
+        RunForm(NKikimrConfig::TBlobStorageConfig::PACKED);
     }
 }
