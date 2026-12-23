@@ -49,18 +49,18 @@ namespace NKikimr {
         THashMap<TKey, TValue> Cache;
 
     public:
-        void Build(const THullDs *hullDs) {
+        void Build(const THullCtxPtr &hullCtx, TBarriersDs &barriers) {
             // take a snapshot of all barriers; we don't care about LSN's here, because there should be no data in fresh
             // segment at this point of time
-            TBarriersSnapshot snapshot(hullDs->Barriers->GetIndexSnapshot());
+            TBarriersSnapshot snapshot(barriers.GetIndexSnapshot());
 
             // create iterator and start traversing the whole barrier database
-            TBarriersSnapshot::TForwardIterator it(hullDs->HullCtx, &snapshot);
+            TBarriersSnapshot::TForwardIterator it(hullCtx, &snapshot);
 
-            TIndexRecordMerger<TKeyBarrier, TMemRecBarrier> merger(hullDs->HullCtx->VCtx->Top->GType);
+            TIndexRecordMerger<TKeyBarrier, TMemRecBarrier> merger(hullCtx->VCtx->Top->GType);
             auto callback = [&] (TKeyBarrier key, auto* merger) -> bool {
                 const TMemRecBarrier& memRec = merger->GetMemRec();
-                if (!hullDs->HullCtx->GCOnlySynced || memRec.Ingress.IsQuorum(hullDs->HullCtx->IngressCache.Get()) ||
+                if (!hullCtx->GCOnlySynced || memRec.Ingress.IsQuorum(hullCtx->IngressCache.Get()) ||
                         key.Hard) {
                     Update(key.TabletId, key.Channel, key.Hard, memRec.CollectGen, memRec.CollectStep);
                 }
