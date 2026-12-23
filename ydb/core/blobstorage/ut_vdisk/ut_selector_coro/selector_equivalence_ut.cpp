@@ -104,8 +104,8 @@ TSelectionResult<TKey, TMemRec> RunSelector(TEnvironment& env, TInput<TKey, TMem
     std::promise<TAutoPtr<IEventHandle>> suspended;
     auto suspension = suspended.get_future();
     const auto recipient = env.System->Register(new TResultReceiver<TKey, TMemRec>(std::move(promise)));
-    auto* selector = CreateSelectorActor(useCoroutine, *input.Ds, *input.Index, input.Params, recipient,
-        std::make_unique<TTask<TKey, TMemRec>>(), input.AllowGarbageCollection);
+    auto* selector = CreateSelectorActor(useCoroutine, input.Ds->HullCtx, input.Ds->Barriers, *input.Index,
+        input.Params, recipient, std::make_unique<TTask<TKey, TMemRec>>(), input.AllowGarbageCollection);
     env.System->Register(new TResumeCounter(selector, resumes, whileSuspended ? &suspended : nullptr), TMailboxType::HTSwap, 0);
     if (whileSuspended) {
         if (suspension.wait_for(std::chrono::seconds(60)) != std::future_status::ready) {
@@ -265,8 +265,8 @@ void CheckSuspendedCleanup(bool poison) {
     auto result = promise.get_future();
     const auto recipient = env.System->Register(
         new TResultReceiver<TKeyLogoBlob, TMemRecLogoBlob>(std::move(promise)));
-    auto* selector = CreateSelectorActor(true, *input.Ds, *input.Index, input.Params, recipient,
-        std::make_unique<TTask<TKeyLogoBlob, TMemRecLogoBlob>>(), input.AllowGarbageCollection);
+    auto* selector = CreateSelectorActor(true, input.Ds->HullCtx, input.Ds->Barriers, *input.Index, input.Params,
+        recipient, std::make_unique<TTask<TKeyLogoBlob, TMemRecLogoBlob>>(), input.AllowGarbageCollection);
     const auto id = env.System->Register(new TResumeCounter(selector, resumes, &suspended, &destroyed),
         TMailboxType::HTSwap, 0);
     UNIT_ASSERT_C(suspension.wait_for(std::chrono::seconds(60)) == std::future_status::ready,
