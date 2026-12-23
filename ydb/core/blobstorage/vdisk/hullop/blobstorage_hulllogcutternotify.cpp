@@ -1,6 +1,6 @@
 #include "blobstorage_hulllogcutternotify.h"
 #include <ydb/core/blobstorage/vdisk/common/blobstorage_dblogcutter.h>
-#include <ydb/core/blobstorage/vdisk/hulldb/hull_ds_all.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 
 #define YDB_LOG_THIS_FILE_COMPONENT NKikimrServices::BS_LOGCUTTER
 
@@ -10,10 +10,14 @@ namespace NKikimr {
     // THullLogCutterNotifier
     ////////////////////////////////////////////////////////////////////////////
     // must be run on the same mailbox with TSkeleton
-    class THullLogCutterNotifier : public TActor<THullLogCutterNotifier> {
+    template <class TSstIndex>
+    class THullLogCutterNotifier : public TActor<THullLogCutterNotifier<TSstIndex>> {
+        using TThis = THullLogCutterNotifier;
+        using TBase = TActor<THullLogCutterNotifier<TSstIndex>>;
+        using TBase::Die;
         const TVDiskContextPtr VCtx;
         const TActorId LogCutterId;
-        TIntrusivePtr<THullDs> HullDs;
+        const TIntrusivePtr<THullDs<TSstIndex>> HullDs;
         TMaybe<ui64> PreviousCutLsn;
 
         TString PreviousCutLsnToString() const {
@@ -55,8 +59,8 @@ namespace NKikimr {
         THullLogCutterNotifier(
                 const TVDiskContextPtr &vctx,
                 const TActorId &logCutterId,
-                TIntrusivePtr<THullDs> hullDs)
-            : TActor<THullLogCutterNotifier>(&TThis::StateFunc)
+                TIntrusivePtr<THullDs<TSstIndex>> hullDs)
+            : TBase(&TThis::StateFunc)
             , VCtx(vctx)
             , LogCutterId(logCutterId)
             , HullDs(std::move(hullDs))
@@ -67,12 +71,19 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // CreateHullLogCutterNotifier
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor* CreateHullLogCutterNotifier(
             const TVDiskContextPtr &vctx,
             const TActorId &logCutterId,
-            TIntrusivePtr<THullDs> hullDs) {
+            TIntrusivePtr<THullDs<TSstIndex>> hullDs) {
         Y_VERIFY_S(logCutterId, vctx->VDiskLogPrefix);
-        return new THullLogCutterNotifier(vctx, logCutterId, hullDs);
+        return new THullLogCutterNotifier<TSstIndex>(vctx, logCutterId, std::move(hullDs));
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor* CreateHullLogCutterNotifier<TSstIndex>(const TVDiskContextPtr&, const TActorId&, \
+        TIntrusivePtr<THullDs<TSstIndex>>);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

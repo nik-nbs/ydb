@@ -81,9 +81,10 @@ namespace NTest {
     //////////////////////////////////////////////////////////////////////////////////////////////
     // IHullDsIndexMock -- interface for test hull ds generator
     //////////////////////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     class IHullDsIndexMock {
     public:
-        virtual TIntrusivePtr<THullDs> GenerateHullDs() = 0;
+        virtual TIntrusivePtr<THullDs<TSstIndex>> GenerateHullDs() = 0;
         virtual ~IHullDsIndexMock() = default;
     };
 
@@ -91,7 +92,8 @@ namespace NTest {
     //////////////////////////////////////////////////////////////////////////////////////////////
     // DS generators
     //////////////////////////////////////////////////////////////////////////////////////////////
-    TIntrusivePtr<THullDs> GenerateDs_17Level_Logs();
+    template <class TSstIndex>
+    TIntrusivePtr<THullDs<TSstIndex>> GenerateDs_17Level_Logs();
 
 } // NTest
 } // NKikimr

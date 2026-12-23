@@ -73,16 +73,16 @@ namespace NKikimr {
         ////////////////////////////////////////////////////////////////////////////
         // NHullComp::TTask
         ////////////////////////////////////////////////////////////////////////////
-        template <class TKey, class TMemRec>
+        template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
         struct TTask {
-            using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec>;
+            using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>;
             using TLevelSegmentPtr = TIntrusivePtr<TLevelSegment>;
             using TSegments = TVector<TLevelSegmentPtr>;
-            using TOrderedLevelSegments = ::NKikimr::TOrderedLevelSegments<TKey, TMemRec>;
+            using TOrderedLevelSegments = ::NKikimr::TOrderedLevelSegments<TKey, TMemRec, TSstIndex>;
             using TOrderedLevelSegmentsPtr = TIntrusivePtr<TOrderedLevelSegments>;
             using TCompactionChains = TVector<TOrderedLevelSegmentsPtr>;
             using TLevelSstPtr = typename TLevelSegment::TLevelSstPtr;
-            using TLeveledSsts = ::NKikimr::TLeveledSsts<TKey, TMemRec>;
+            using TLeveledSsts = ::NKikimr::TLeveledSsts<TKey, TMemRec, TSstIndex>;
             using TLeveledSstsIterator = typename TLeveledSsts::TIterator;
 
             ////////////////////////////////////////////////////////////////////////

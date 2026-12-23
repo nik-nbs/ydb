@@ -12,14 +12,17 @@ namespace NKikimr {
     // HULL UNCONDITIONAL (for local recovery)
     // All updates are taken unconditionally, all operations are synchronous
     ////////////////////////////////////////////////////////////////////////////
-    class THullDbRecovery {
-    public:
+    struct THullDbRecoveryBase {
         enum EOpMode {
             RECOVERY,
             NORMAL
         };
         static const char *OpMode2Str(EOpMode mode);
+    };
 
+    template <class TSstIndex>
+    class THullDbRecovery : public THullDbRecoveryBase {
+    public:
         THullDbRecovery(TIntrusivePtr<THullCtx> hullCtx);
         THullDbRecovery(const THullDbRecovery &) = delete;
         THullDbRecovery(THullDbRecovery &&) = default;
@@ -55,7 +58,7 @@ namespace NKikimr {
         ///////////////// SSTABLES //////////////////////////////////////////////
         void ReplayAddBulkSst(
                 const TActorContext &ctx,
-                const TAddBulkSstEssence &essence,
+                const TAddBulkSstEssence<TSstIndex> &essence,
                 const TLsnSeg &seg,
                 EOpMode mode);
 
@@ -136,7 +139,7 @@ namespace NKikimr {
         void OutputProtoForDb(NKikimrVDisk::VDiskStat *proto) const;
 
         // FIXME: remove it when ready
-        TIntrusivePtr<THullDs> GetHullDs() const {
+        TIntrusivePtr<THullDs<TSstIndex>> GetHullDs() const {
             return HullDs;
         }
 
@@ -146,7 +149,7 @@ namespace NKikimr {
 
 
     protected:
-        TIntrusivePtr<THullDs> HullDs;
+        TIntrusivePtr<THullDs<TSstIndex>> HullDs;
         TLogoBlobFilter Filter;
         TBlocksCache BlocksCache;
         TBarrierCache BarrierCache;

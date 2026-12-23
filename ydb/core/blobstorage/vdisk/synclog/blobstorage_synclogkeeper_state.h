@@ -6,6 +6,7 @@
 #include "blobstorage_synclogrecovery.h"
 #include "blobstorage_synclogkeeper_committer.h"
 #include "blobstorage_synclog_private_events.h"
+#include "blobstorage_synclog_public_events.h"
 
 #include <ydb/core/blobstorage/vdisk/synclog/phantom_flag_storage/phantom_flags.h>
 #include <ydb/core/blobstorage/vdisk/synclog/phantom_flag_storage/phantom_flag_storage_state.h>
@@ -71,7 +72,7 @@ namespace NKikimr {
             void PutOne(const TRecordHdr *rec, ui32 size);
             void PutMany(const void *buf, ui32 size);
             // put the whole level into SyncLog
-            void PutLevelSegment(const TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob> *seg);
+            void PutLevelSegment(const TEvSyncLogPutSst& sst);
 
             // incoming events
             void TrimTailEvent(ui64 trimTailLsn);

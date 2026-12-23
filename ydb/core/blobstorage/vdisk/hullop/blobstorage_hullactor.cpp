@@ -8,6 +8,7 @@
 #include <ydb/core/blobstorage/vdisk/hullop/hullcompdelete/blobstorage_hullcompdelete.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/bulksst_add/hulldb_bulksst_add.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/bulksst_add/hulldb_fullsyncsst_add.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/blobstorage/vdisk/common/vdisk_outofspace.h>
 
 #include <type_traits>
@@ -97,20 +98,20 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // FRESH compaction
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex>
     void CompactFreshSegment(
             const THullCtxPtr &hullCtx,
             const TIntrusivePtr<TBarriersDs> &barriers,
             THugeBlobCtxPtr hugeBlobCtx,
             ui32 minHugeBlobInBytes,
-            std::shared_ptr<TLevelIndexRunTimeCtx<TKey, TMemRec>> &rtCtx,
+            std::shared_ptr<TLevelIndexRunTimeCtx<TKey, TMemRec, TSstIndex>> &rtCtx,
             const TActorContext &ctx,
             bool allowGarbageCollection)
     {
         using TFreshSegment = ::NKikimr::TFreshSegment<TKey, TMemRec>;
         using TFreshSegmentSnapshot = ::NKikimr::TFreshSegmentSnapshot<TKey, TMemRec>;
         using TIterator = typename TFreshSegmentSnapshot::TForwardIterator;
-        using TFreshCompaction = ::NKikimr::THullCompaction<TKey, TMemRec, TIterator>;
+        using TFreshCompaction = ::NKikimr::THullCompaction<TKey, TMemRec, TSstIndex, TIterator>;
 
         Y_VERIFY_S(hullCtx->FreshCompaction, hullCtx->VCtx->VDiskLogPrefix);
 
@@ -147,32 +148,34 @@ namespace NKikimr {
     // TLevelIndexActor. We run it on the same mailbox as Skeleton,
     // it is used for commits and compaction scheduling
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TLevelIndexActor : public TActorBootstrapped<TLevelIndexActor<TKey, TMemRec>> {
-        typedef ::NKikimr::THullChange<TKey, TMemRec> THullChange;
+    template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
+    class TLevelIndexActor : public TActorBootstrapped<TLevelIndexActor<TKey, TMemRec, TSstIndex>> {
+        typedef ::NKikimr::THullChange<TKey, TMemRec, TSstIndex> THullChange;
         typedef ::NKikimr::TFreshAppendixCompactionDone<TKey, TMemRec> TFreshAppendixCompactionDone;
-        typedef ::NKikimr::TLevelIndexActor<TKey, TMemRec> TThis;
-        typedef ::NKikimr::NHullComp::TTask<TKey, TMemRec> TCompactionTask;
-        typedef ::NKikimr::NHullComp::TSelected<TKey, TMemRec> TSelected;
+        typedef ::NKikimr::TLevelIndexActor<TKey, TMemRec, TSstIndex> TThis;
+        typedef ::NKikimr::NHullComp::TTask<TKey, TMemRec, TSstIndex> TCompactionTask;
+        typedef ::NKikimr::NHullComp::TSelected<TKey, TMemRec, TSstIndex> TSelected;
 
-        typedef ::NKikimr::TLevelSlice<TKey, TMemRec> TLevelSlice;
+        typedef ::NKikimr::TLevelSlice<TKey, TMemRec, TSstIndex> TLevelSlice;
         typedef TIntrusivePtr<TLevelSlice> TLevelSlicePtr;
         typedef typename TLevelSlice::TForwardIterator TLevelSliceForwardIterator;
-        typedef ::NKikimr::THullCompaction<TKey, TMemRec, TLevelSliceForwardIterator> TLevelCompaction;
-        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec> TOrderedLevelSegments;
+        typedef ::NKikimr::THullCompaction<TKey, TMemRec, TSstIndex, TLevelSliceForwardIterator> TLevelCompaction;
+        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec, TSstIndex> TOrderedLevelSegments;
         typedef TIntrusivePtr<TOrderedLevelSegments> TOrderedLevelSegmentsPtr;
-        typedef ::NKikimr::TLevelSegment<TKey, TMemRec> TLevelSegment;
-        typedef ::NKikimr::TLeveledSsts<TKey, TMemRec> TLeveledSsts;
+        typedef ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex> TLevelSegment;
+        typedef ::NKikimr::TLeveledSsts<TKey, TMemRec, TSstIndex> TLeveledSsts;
         typedef typename TLeveledSsts::TIterator TLeveledSstsIterator;
-        typedef ::NKikimr::TAsyncLevelCommitter<TKey, TMemRec> TAsyncLevelCommitter;
-        typedef ::NKikimr::TAsyncFreshCommitter<TKey, TMemRec> TAsyncFreshCommitter;
-        typedef ::NKikimr::TAsyncAdvanceLsnCommitter<TKey, TMemRec> TAsyncAdvanceLsnCommitter;
-        typedef ::NKikimr::TAsyncReplSstCommitter<TKey, TMemRec> TAsyncReplSstCommitter;
-        typedef ::NKikimr::TAsyncSyncSstCommitter<TKey, TMemRec> TAsyncSyncSstCommitter;
-        typedef ::NKikimr::TEvAddFullSyncSsts<TKey, TMemRec> TEvAddFullSyncSsts;
+        typedef ::NKikimr::TAsyncLevelCommitter<TKey, TMemRec, TSstIndex> TAsyncLevelCommitter;
+        typedef ::NKikimr::TAsyncFreshCommitter<TKey, TMemRec, TSstIndex> TAsyncFreshCommitter;
+        typedef ::NKikimr::TAsyncAdvanceLsnCommitter<TKey, TMemRec, TSstIndex> TAsyncAdvanceLsnCommitter;
+        typedef ::NKikimr::TAsyncReplSstCommitter<TKey, TMemRec, TSstIndex> TAsyncReplSstCommitter;
+        typedef ::NKikimr::TAsyncSyncSstCommitter<TKey, TMemRec, TSstIndex> TAsyncSyncSstCommitter;
+        typedef ::NKikimr::TEvAddFullSyncSsts<TKey, TMemRec, TSstIndex> TEvAddFullSyncSsts;
+        // replicated SSTs go to the LogoBlobs database only
+        using TEvAddBulkSst = ::NKikimr::TEvAddBulkSst<TSstIndex>;
 
-        using TRunTimeCtx = TLevelIndexRunTimeCtx<TKey, TMemRec>;
-        using THullOpUtil = ::NKikimr::THullOpUtil<TKey, TMemRec>;
+        using TRunTimeCtx = TLevelIndexRunTimeCtx<TKey, TMemRec, TSstIndex>;
+        using THullOpUtil = ::NKikimr::THullOpUtil<TKey, TMemRec, TSstIndex>;
 
         //
         // StateNoComp -> StateCompPolicyAtWork -> StateCompInProgress -> StateWaitCommit -+
@@ -466,9 +469,8 @@ namespace NKikimr {
 
         bool ScheduleCompaction(const TActorContext &ctx, bool level = true) {
             // schedule fresh if required
-            const bool res = CompactFreshSegmentIfRequired<TKey, TMemRec>(HullCtx, Barriers, HugeBlobCtx,
-                MinHugeBlobInBytes, RTCtx, ctx, !RTCtx->LevelIndex->IsWrittenToSstBeforeLsn(ForceFreshCompactLsn),
-                AllowGarbageCollection);
+            const bool res = CompactFreshSegmentIfRequired<TKey, TMemRec, TSstIndex>(HullCtx, Barriers, HugeBlobCtx, MinHugeBlobInBytes, RTCtx,
+                ctx, !RTCtx->LevelIndex->IsWrittenToSstBeforeLsn(ForceFreshCompactLsn), AllowGarbageCollection);
             if (level && !Config->BaseInfo.ReadOnly) {
                 if (InPlannedMode() || Planned.Leased) {
                     // level compactions start on calls for bids and leases only; the wakeup keeps Fresh going
@@ -782,8 +784,8 @@ namespace NKikimr {
         void CalculateStorageRatio(TLevelSlicePtr slice) {
             NHullComp::TSstRatio total;
 
-            TLevelSliceSnapshot<TKey, TMemRec> sliceSnap(slice, slice->Level0CurSstsNum());
-            typename TLevelSliceSnapshot<TKey, TMemRec>::TSstIterator it(&sliceSnap);
+            TLevelSliceSnapshot<TKey, TMemRec, TSstIndex> sliceSnap(slice, slice->Level0CurSstsNum());
+            typename TLevelSliceSnapshot<TKey, TMemRec, TSstIndex>::TSstIterator it(&sliceSnap);
             it.SeekToFirst();
             while (it.Valid()) {
                 if (NHullComp::TSstRatioPtr ratio = it.Get().SstPtr->StorageRatio.Get()) {
@@ -1082,9 +1084,9 @@ namespace NKikimr {
             }
         }
 
-        void Handle(TEvAddBulkSst::TPtr& ev, const TActorContext& ctx) {
+        void Handle(typename TEvAddBulkSst::TPtr& ev, const TActorContext& ctx) {
             TEvAddBulkSst *msg = ev->Get();
-            const auto oneAddition = msg->Essence.EnsureOnlyOneSst<TKey, TMemRec>();
+            const auto oneAddition = msg->Essence.template EnsureOnlyOneSst<TKey, TMemRec>();
 
             // move level-0 SSTable segment into uncommitted set and spawn committer actor
             Y_VERIFY_S(oneAddition.Sst->IsLoaded(), HullCtx->VCtx->VDiskLogPrefix);
@@ -1371,6 +1373,7 @@ namespace NKikimr {
         {}
     };
 
+    template <class TSstIndex>
     NActors::IActor* CreateLogoBlobsActor(
             TIntrusivePtr<TVDiskConfig> config,
             THullCtxPtr hullCtx,
@@ -1379,12 +1382,19 @@ namespace NKikimr {
             THugeBlobCtxPtr hugeBlobCtx,
             ui32 minHugeBlobInBytes,
             TActorId loggerId,
-            std::shared_ptr<TLevelIndexRunTimeCtx<TKeyLogoBlob, TMemRecLogoBlob>> rtCtx,
+            std::shared_ptr<TLevelIndexRunTimeCtx<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>> rtCtx,
             std::shared_ptr<NSyncLog::TSyncLogFirstLsnToKeep> syncLogFirstLsnToKeep) {
-        return new TLevelIndexActor<TKeyLogoBlob, TMemRecLogoBlob>(std::move(config), std::move(hullCtx),
-            std::move(barriers), hullLogCtx, std::move(hugeBlobCtx), minHugeBlobInBytes, loggerId, rtCtx,
-            syncLogFirstLsnToKeep, true);
+        return new TLevelIndexActor<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>(config, hullCtx, barriers, hullLogCtx,
+            std::move(hugeBlobCtx), minHugeBlobInBytes, loggerId, rtCtx, syncLogFirstLsnToKeep, true);
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template NActors::IActor* CreateLogoBlobsActor<TSstIndex>(TIntrusivePtr<TVDiskConfig>, THullCtxPtr, TIntrusivePtr<TBarriersDs>, \
+        std::shared_ptr<THullLogCtx>, THugeBlobCtxPtr, ui32, TActorId, \
+        std::shared_ptr<TLevelIndexRunTimeCtx<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>>, \
+        std::shared_ptr<NSyncLog::TSyncLogFirstLsnToKeep>);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
     NActors::IActor* CreateBlocksActor(
             TIntrusivePtr<TVDiskConfig> config,
@@ -1394,8 +1404,8 @@ namespace NKikimr {
             TActorId loggerId,
             std::shared_ptr<TLevelIndexRunTimeCtx<TKeyBlock, TMemRecBlock>> rtCtx,
             std::shared_ptr<NSyncLog::TSyncLogFirstLsnToKeep> syncLogFirstLsnToKeep) {
-        return new TLevelIndexActor<TKeyBlock, TMemRecBlock>(std::move(config), std::move(hullCtx),
-            std::move(barriers), hullLogCtx, nullptr, 0, loggerId, rtCtx, syncLogFirstLsnToKeep);
+        return new TLevelIndexActor<TKeyBlock, TMemRecBlock>(config, hullCtx, barriers, hullLogCtx, nullptr, 0, loggerId, rtCtx,
+            syncLogFirstLsnToKeep);
     }
 
     NActors::IActor* CreateBarriersActor(
@@ -1406,7 +1416,7 @@ namespace NKikimr {
             TActorId loggerId,
             std::shared_ptr<TLevelIndexRunTimeCtx<TKeyBarrier, TMemRecBarrier>> rtCtx,
             std::shared_ptr<NSyncLog::TSyncLogFirstLsnToKeep> syncLogFirstLsnToKeep) {
-        return new TLevelIndexActor<TKeyBarrier, TMemRecBarrier>(std::move(config), std::move(hullCtx),
-            std::move(barriers), hullLogCtx, nullptr, 0, loggerId, rtCtx, syncLogFirstLsnToKeep);
+        return new TLevelIndexActor<TKeyBarrier, TMemRecBarrier>(config, hullCtx, barriers, hullLogCtx, nullptr, 0, loggerId, rtCtx,
+            syncLogFirstLsnToKeep);
     }
 }

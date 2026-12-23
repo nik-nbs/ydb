@@ -26,7 +26,6 @@ std::shared_ptr<TReplCtx> CreateReplCtx(TVector<TVDiskID>& vdisks, const TIntrus
         pdiskCtx,
         hugeBlobCtx,
         4097,
-        nullptr,
         info,
         TActorId(),
         vdiskCfg,
@@ -45,20 +44,23 @@ TIntrusivePtr<THullCtx> CreateHullCtx(const TBlobStorageGroupInfo& info, ui32 ch
         1u, 0.5, TDuration::Minutes(5), TDuration::Seconds(1), 8u, 8u);
 }
 
-TIntrusivePtr<THullDs> CreateHullDs(const TBlobStorageGroupInfo& info, ui32 chunkSize) {
-    auto hullDs = MakeIntrusive<THullDs>(CreateHullCtx(info, chunkSize, 256 * 1024));
-    hullDs->LogoBlobs = MakeIntrusive<TLogoBlobsDs>(TLevelIndexSettings(hullDs->HullCtx, 0, 0, 0, TDuration::Zero(),
+template <class TSstIndex>
+TIntrusivePtr<THullDs<TSstIndex>> CreateHullDs(const TBlobStorageGroupInfo& info, ui32 chunkSize) {
+    auto hullDs = MakeIntrusive<THullDs<TSstIndex>>(CreateHullCtx(info, chunkSize, 256 * 1024));
+    hullDs->LogoBlobs = MakeIntrusive<TLogoBlobsDs<TSstIndex>>(TLevelIndexSettings(hullDs->HullCtx, 0, 0, 0, TDuration::Zero(),
         0, false, false), std::make_shared<TRopeArena>(TRopeArenaBackend::Allocate));
     return hullDs;
 }
 
 Y_UNIT_TEST_SUITE(HullReplWriteSst) {
+    template <class TSstIndex>
     void TestBasic(TBlobStorageGroupType::EErasureSpecies erasure, ui32 chunkSize,
             TDuration duration = TDuration::Minutes(5)) {
+        using TReplSstStreamWriter = ::NKikimr::TReplSstStreamWriter<TSstIndex>;
         TVector<TVDiskID> vdisks;
         auto groupInfo = MakeIntrusive<TBlobStorageGroupInfo>(erasure);
         auto replCtx = CreateReplCtx(vdisks, groupInfo, chunkSize);
-        auto hullDs = CreateHullDs(*groupInfo, chunkSize);
+        auto hullDs = CreateHullDs<TSstIndex>(*groupInfo, chunkSize);
         TReplSstStreamWriter writer(replCtx, hullDs);
         NMatrix::TVectorType persistedParts(0, groupInfo->Type.TotalPartCount());
         ui64 index = 1;
@@ -129,7 +131,7 @@ Y_UNIT_TEST_SUITE(HullReplWriteSst) {
                     }
 
                     // write it
-                    TReplSstStreamWriter::TRecoveredBlobInfo info(id, std::move(rope), false, vec);
+                    typename TReplSstStreamWriter::TRecoveredBlobInfo info(id, std::move(rope), false, vec);
                     const bool success = writer.AddRecoveredBlob(info);
                     if (success) {
                         checkQ.push_back(info.Id);
@@ -219,10 +221,14 @@ Y_UNIT_TEST_SUITE(HullReplWriteSst) {
     }
 
     Y_UNIT_TEST(Basic) {
-        TestBasic(TBlobStorageGroupType::ErasureNone, 128 << 20);
+        TestBasic<TSplitLogoBlobSstIndex>(TBlobStorageGroupType::ErasureNone, 128 << 20);
     }
 
     Y_UNIT_TEST(BasicBlock82) {
-        TestBasic(TBlobStorageGroupType::Erasure8Plus2Block, 1 << 20, TDuration::Seconds(10));
+        TestBasic<TSplitLogoBlobSstIndex>(TBlobStorageGroupType::Erasure8Plus2Block, 1 << 20, TDuration::Seconds(10));
+    }
+
+    Y_UNIT_TEST(BasicBlock82Packed) {
+        TestBasic<TPackedLogoBlobSstIndex>(TBlobStorageGroupType::Erasure8Plus2Block, 1 << 20, TDuration::Seconds(10));
     }
 }

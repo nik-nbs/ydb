@@ -177,8 +177,8 @@ namespace NKikimr {
         return NKikimrVDiskData::TBulkFormedSstInfoSet().ParseFromArcadiaStream(&stream);
     }
 
-    template <class TKey, class TMemRec>
-    void TLevelIndex<TKey, TMemRec>::OutputHtml(const TString &name, IOutputStream &str) const
+    template <class TKey, class TMemRec, class TSstIndex>
+    void TLevelIndex<TKey, TMemRec, TSstIndex>::OutputHtml(const TString &name, IOutputStream &str) const
     {
         HTML(str) {
             DIV_CLASS("panel panel-info") {
@@ -217,8 +217,8 @@ namespace NKikimr {
             }
         }
     }
-    template <class TKey, class TMemRec>
-    void TLevelIndex<TKey, TMemRec>::OutputProto(NKikimrVDisk::LevelIndexStat *stat) const {
+    template <class TKey, class TMemRec, class TSstIndex>
+    void TLevelIndex<TKey, TMemRec, TSstIndex>::OutputProto(NKikimrVDisk::LevelIndexStat *stat) const {
         NKikimrVDisk::FreshStat *fresh = stat->mutable_fresh();
         fresh->set_compaction_writes_in_flight(FreshCompWritesInFlight);
         fresh->set_compaction_reads_in_flight(FreshCompReadsInFlight);
@@ -229,7 +229,9 @@ namespace NKikimr {
         CurSlice->OutputProto(slice->mutable_levels());
     }
 
-    template class TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob>;
+    template class TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob, TSplitLogoBlobSstIndex>;
+    template class TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob, TStepLowLogoBlobSstIndex>;
+    template class TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob, TPackedLogoBlobSstIndex>;
     template class TLevelIndex<TKeyBarrier, TMemRecBarrier>;
     template class TLevelIndex<TKeyBlock, TMemRecBlock>;
 

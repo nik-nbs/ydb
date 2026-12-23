@@ -181,7 +181,7 @@ namespace NKikimr {
                 if (SlCtx->VCtx->Top->GType.GetErasure() == TBlobStorageGroupType::ErasureNone) {
                     return;
                 }
-                KeepState.PutLevelSegment(ev->Get()->LevelSegment.Get());
+                KeepState.PutLevelSegment(*ev->Get());
                 PerformActions(ctx);
             }
 

@@ -5,13 +5,13 @@
 
 namespace NKikimr {
 
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex>
     class TLeveledSsts {
     private:
-        typedef ::NKikimr::TLevelSegment<TKey, TMemRec> TLevelSegment;
+        typedef ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex> TLevelSegment;
         typedef TIntrusivePtr<TLevelSegment> TLevelSegmentPtr;
         typedef typename TLevelSegment::TLevelSstPtr TLevelSstPtr;
-        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec> TOrderedLevelSegments;
+        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec, TSstIndex> TOrderedLevelSegments;
 
 
         typedef TVector<TLevelSstPtr> TVectorType;
@@ -58,8 +58,8 @@ namespace NKikimr {
     };
 
 
-    template <class TKey, class TMemRec>
-    class TLeveledSsts<TKey, TMemRec>::TIterator {
+    template <class TKey, class TMemRec, class TSstIndex>
+    class TLeveledSsts<TKey, TMemRec, TSstIndex>::TIterator {
     private:
         const TLeveledSsts *LeveledSsts;
         size_t Pos;

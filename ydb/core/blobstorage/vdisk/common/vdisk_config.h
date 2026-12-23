@@ -14,6 +14,13 @@
 
 namespace NKikimr {
 
+    // Which in-memory form the LogoBlob SST indexes take; the VDisk is instantiated with it (VisitLogoBlobSstIndexForm)
+    enum class ESstIndexFormPolicy : ui32 {
+        Split = 0,   // two uncoded levels, Step split between them (hullds_sst_split.h)
+        StepLow = 1, // two uncoded levels, Step in the low one (hullds_sst_steplow.h)
+        Packed = 2,  // bit-packed columns (hullds_sst_packed.h)
+    };
+
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
     // Every VDisk has a config, this is it
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -123,6 +130,8 @@ namespace NKikimr {
         // Latched at VDisk start: the feature flag is set and orderNumber < N. A running VDisk does not re-read either.
         bool UseHeapAllocator = false;
         bool UseFreshLogoBlobBTree = false;
+        // Latched at VDisk start from TBlobStorageConfig: picks the TSkeleton instantiation.
+        ESstIndexFormPolicy SstIndexFormPolicy = ESstIndexFormPolicy::Split;
         ui32 HugeBlobsFreeChunkReservation;
         ui32 MinHugeBlobInBytes; // cluster setting for this device type
         ui32 MilestoneHugeBlobInBytes;

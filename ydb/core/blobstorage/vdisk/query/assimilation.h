@@ -7,6 +7,8 @@
 
 namespace NKikimr {
 
-    IActor *CreateAssimilationActor(THullDsSnap&& snap, TEvBlobStorage::TEvVAssimilate::TPtr& ev, TVDiskID vdiskId);
+    template <class TSstIndex>
+    IActor *CreateAssimilationActor(THullDsSnap<TSstIndex>&& snap, TEvBlobStorage::TEvVAssimilate::TPtr& ev,
+        TVDiskID vdiskId);
 
 } // NKikimr

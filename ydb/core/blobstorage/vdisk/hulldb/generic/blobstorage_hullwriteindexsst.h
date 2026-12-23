@@ -5,17 +5,17 @@
 
 namespace NKikimr {
 
-template <class TKey, class TMemRec>
+template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
 class TIndexSstWriterBase {
     using TRec = TIndexRecord<TKey, TMemRec>;
-    using TLevelSegment = TLevelSegment<TKey, TMemRec>;
+    using TLevelSegment = TLevelSegment<TKey, TMemRec, TSstIndex>;
     using TLevelSegmentPtr = TIntrusivePtr<TLevelSegment>;
-    using TEvAddFullSyncSsts = TEvAddFullSyncSsts<TKey, TMemRec>;
+    using TEvAddFullSyncSsts = TEvAddFullSyncSsts<TKey, TMemRec, TSstIndex>;
 
 protected:
     TVDiskContextPtr VCtx;
     TPDiskCtxPtr PDiskCtx;
-    TIntrusivePtr<TLevelIndex<TKey, TMemRec>> LevelIndex;
+    TIntrusivePtr<TLevelIndex<TKey, TMemRec, TSstIndex>> LevelIndex;
     TQueue<std::unique_ptr<NPDisk::TEvChunkWrite>>& MsgQueue;
 
     TVector<ui32> Chunks;
@@ -45,13 +45,7 @@ protected:
         info.OutboundItems = 0;
         info.CTime = TAppData::TimeProvider->Now();
 
-        if constexpr (std::is_same_v<TKey, TKeyLogoBlob>) {
-            LevelSegment->LoadLinearIndex(Recs);
-            Recs.clear();
-        } else {
-            Recs.shrink_to_fit();
-            LevelSegment->LoadedIndex = std::move(Recs);
-        }
+        LevelSegment->LoadLinearIndex(std::move(Recs));
 
         TVector<ui32> usedChunks;
         usedChunks.push_back(ChunkIdx);
@@ -97,7 +91,7 @@ public:
     TIndexSstWriterBase(
             TVDiskContextPtr vCtx,
             TPDiskCtxPtr pDiskCtx,
-            TIntrusivePtr<TLevelIndex<TKey, TMemRec>> levelIndex,
+            TIntrusivePtr<TLevelIndex<TKey, TMemRec, TSstIndex>> levelIndex,
             TQueue<std::unique_ptr<NPDisk::TEvChunkWrite>>& msgQueue)
         : VCtx(std::move(vCtx))
         , PDiskCtx(std::move(pDiskCtx))
@@ -128,20 +122,20 @@ public:
     }
 };
 
-template <class TKey, class TMemRec>
-class TIndexSstWriter : public TIndexSstWriterBase<TKey, TMemRec> {
+template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
+class TIndexSstWriter : public TIndexSstWriterBase<TKey, TMemRec, TSstIndex> {
     using TRec = TIndexRecord<TKey, TMemRec>;
-    using TLevelSegment = TLevelSegment<TKey, TMemRec>;
+    using TLevelSegment = TLevelSegment<TKey, TMemRec, TSstIndex>;
     using TLevelSegmentPtr = TIntrusivePtr<TLevelSegment>;
-    using TEvAddFullSyncSsts = TEvAddFullSyncSsts<TKey, TMemRec>;
+    using TEvAddFullSyncSsts = TEvAddFullSyncSsts<TKey, TMemRec, TSstIndex>;
 
 public:
     TIndexSstWriter(
             TVDiskContextPtr vCtx,
             TPDiskCtxPtr pDiskCtx,
-            TIntrusivePtr<TLevelIndex<TKey, TMemRec>> levelIndex,
+            TIntrusivePtr<TLevelIndex<TKey, TMemRec, TSstIndex>> levelIndex,
             TQueue<std::unique_ptr<NPDisk::TEvChunkWrite>>& msgQueue)
-        : TIndexSstWriterBase<TKey, TMemRec>(vCtx, pDiskCtx, levelIndex, msgQueue)
+        : TIndexSstWriterBase<TKey, TMemRec, TSstIndex>(vCtx, pDiskCtx, levelIndex, msgQueue)
     {}
 
     bool PushRecord(const TKey& key, const TMemRec& memRec) {

@@ -10,8 +10,8 @@ namespace NKikimr::NHullComp {
         ui32 FreePartiallySortedLevelsNum = 0;
         ui32 VirtualLevelToCompact = 0;
 
-        template <class TKey, class TMemRec>
-        TLevelRanks(const TBoundaries &boundaries, const TLevelSliceSnapshot<TKey, TMemRec> &sliceSnap) {
+        template <class TKey, class TMemRec, class TSstIndex>
+        TLevelRanks(const TBoundaries &boundaries, const TLevelSliceSnapshot<TKey, TMemRec, TSstIndex> &sliceSnap) {
             Ranks.reserve(8);
             Ranks.push_back(boundaries.GetRate(0, sliceSnap.GetLevel0ChunksNum()));
 

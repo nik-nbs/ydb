@@ -9,12 +9,12 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
     // TOrderedLevelSegments
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex>
     struct TOrderedLevelSegments : public TThrRefBase {
-        typedef ::NKikimr::TLevelSegment<TKey, TMemRec> TLevelSegment;
+        typedef ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex> TLevelSegment;
         typedef TIntrusivePtr<TLevelSegment> TLevelSegmentPtr;
         typedef typename TLevelSegment::TLevelSstPtr TLevelSstPtr;
-        typedef TOrderedLevelSegments<TKey, TMemRec> TThis;
+        typedef TOrderedLevelSegments<TKey, TMemRec, TSstIndex> TThis;
         typedef TVector<TLevelSegmentPtr> TSegments;
 
         TSegments Segments;
@@ -184,21 +184,23 @@ namespace NKikimr {
         class TSstIterator;     // iterate via ssts
     };
 
-    extern template struct TOrderedLevelSegments<TKeyLogoBlob, TMemRecLogoBlob>;
+    extern template struct TOrderedLevelSegments<TKeyLogoBlob, TMemRecLogoBlob, TSplitLogoBlobSstIndex>;
+    extern template struct TOrderedLevelSegments<TKeyLogoBlob, TMemRecLogoBlob, TStepLowLogoBlobSstIndex>;
+    extern template struct TOrderedLevelSegments<TKeyLogoBlob, TMemRecLogoBlob, TPackedLogoBlobSstIndex>;
     extern template struct TOrderedLevelSegments<TKeyBarrier, TMemRecBarrier>;
     extern template struct TOrderedLevelSegments<TKeyBlock, TMemRecBlock>;
 
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
     // TUnorderedLevelSegments
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex>
     struct TUnorderedLevelSegments : public TThrRefBase {
-        typedef ::NKikimr::TLevelSegment<TKey, TMemRec> TLevelSegment;
+        typedef ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex> TLevelSegment;
         typedef TIntrusivePtr<TLevelSegment> TLevelSegmentPtr;
         typedef typename TLevelSegment::TLevelSstPtr TLevelSstPtr;
-        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec> TOrderedLevelSegments;
+        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec, TSstIndex> TOrderedLevelSegments;
         typedef TIntrusivePtr<TOrderedLevelSegments> TOrderedLevelSegmentsPtr;
-        typedef ::NKikimr::TUnorderedLevelSegments<TKey, TMemRec> TThis;
+        typedef ::NKikimr::TUnorderedLevelSegments<TKey, TMemRec, TSstIndex> TThis;
         typedef TList<TLevelSegmentPtr> TSegments;
 
         TSegments Segments;
@@ -306,7 +308,9 @@ namespace NKikimr {
         class TSstIterator;
     };
 
-    extern template struct TUnorderedLevelSegments<TKeyLogoBlob, TMemRecLogoBlob>;
+    extern template struct TUnorderedLevelSegments<TKeyLogoBlob, TMemRecLogoBlob, TSplitLogoBlobSstIndex>;
+    extern template struct TUnorderedLevelSegments<TKeyLogoBlob, TMemRecLogoBlob, TStepLowLogoBlobSstIndex>;
+    extern template struct TUnorderedLevelSegments<TKeyLogoBlob, TMemRecLogoBlob, TPackedLogoBlobSstIndex>;
     extern template struct TUnorderedLevelSegments<TKeyBarrier, TMemRecBarrier>;
     extern template struct TUnorderedLevelSegments<TKeyBlock, TMemRecBlock>;
 

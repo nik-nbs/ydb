@@ -9,14 +9,14 @@ namespace NKikimr {
         ////////////////////////////////////////////////////////////////////////////
         // NHullComp::TStrategyDelSst
         ////////////////////////////////////////////////////////////////////////////
-        template <class TKey, class TMemRec>
+        template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
         class TStrategyDelSst {
         public:
-            using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>;
-            using TLevelSliceSnapshot = ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec>;
-            using TTask = ::NKikimr::NHullComp::TTask<TKey, TMemRec>;
+            using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>;
+            using TLevelSliceSnapshot = ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec, TSstIndex>;
+            using TTask = ::NKikimr::NHullComp::TTask<TKey, TMemRec, TSstIndex>;
             using TSstIterator = typename TLevelSliceSnapshot::TSstIterator;
-            using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec>;
+            using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>;
             using TLevelSstPtr = typename TLevelSegment::TLevelSstPtr;
 
             TStrategyDelSst(

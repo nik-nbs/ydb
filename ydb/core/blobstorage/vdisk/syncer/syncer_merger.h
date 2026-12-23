@@ -8,10 +8,12 @@
 
 namespace NKikimr::NSyncer {
 
+template <class TSstIndex>
 IActor* CreateIndexMergerActor(
     TSyncerContextPtr syncerCtx,
     const TActorId& schedulerActorId,
     const std::unordered_map<TVDiskID, TPeerSyncState>& syncStates,
-    const TIntrusivePtr<TBlobStorageGroupInfo>& info);
+    const TIntrusivePtr<TBlobStorageGroupInfo>& info,
+    TIntrusivePtr<TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>> levelIndexLogoBlob);
 
 } // namespace NKikimr::NSyncer

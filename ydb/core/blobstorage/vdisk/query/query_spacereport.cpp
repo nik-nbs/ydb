@@ -12,6 +12,7 @@
 #include <ydb/core/blobstorage/vdisk/common/vdisk_response.h>
 #include <ydb/core/blobstorage/vdisk/huge/blobstorage_hullhuge.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/hull_ds_all_snap_events.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/blobstorage/vdisk/synclog/blobstorage_synclog_private_events.h>
 #include <ydb/core/control/lib/immediate_control_board_wrapper.h>
 
@@ -154,9 +155,9 @@ namespace {
             Merger->AddFromFresh(memRec, data, key, lsn);
         }
 
-        template <class TMemRec, class TKey>
+        template <class TMemRec, class TKey, class TLevelSegment>
         void UpdateLevelRecord(const TMemRec& memRec, const TDiskPart* outbound, const TKey& key,
-                ui64 circaLsn, const TLevelSegment<TKey, TMemRec>* sst) {
+                ui64 circaLsn, const TLevelSegment* sst) {
             ++*PhysicalRecords;
             Merger->AddFromSegment(memRec, outbound, key, circaLsn, sst);
         }
@@ -215,7 +216,8 @@ namespace {
         }
     }
 
-    class TVDiskSpaceReportActor : public TActorBootstrapped<TVDiskSpaceReportActor> {
+    template <class TSstIndex>
+    class TVDiskSpaceReportActor : public TActorBootstrapped<TVDiskSpaceReportActor<TSstIndex>> {
         using TThis = TVDiskSpaceReportActor;
         using TBase = TActorBootstrapped<TThis>;
         using TBlobYieldedState = TDbStatYieldedState<TKeyLogoBlob, TMemRecLogoBlob>;
@@ -363,7 +365,7 @@ namespace {
             }
         }
 
-        bool ScanLogoBlobs(THullDsSnap& snapshot) {
+        bool ScanLogoBlobs(THullDsSnap<TSstIndex>& snapshot) {
             const auto barriers = snapshot.BarriersSnap.CreateEssence(HullCtx);
             TLogoBlobSpaceMerger merger(
                 HullCtx->VCtx->Top->GType,
@@ -416,7 +418,7 @@ namespace {
             return !yieldedState;
         }
 
-        bool ScanBlocks(THullDsSnap& snapshot) {
+        bool ScanBlocks(THullDsSnap<TSstIndex>& snapshot) {
             TBlocksSpaceMerger merger(
                 HullCtx->VCtx->Top->GType,
                 nullptr,
@@ -426,7 +428,7 @@ namespace {
             return ScanMetadata(merger, Blocks, snapshot.BlocksSnap, BlocksYieldedState);
         }
 
-        bool ScanBarriers(THullDsSnap& snapshot) {
+        bool ScanBarriers(THullDsSnap<TSstIndex>& snapshot) {
             const auto barriers = snapshot.BarriersSnap.CreateEssence(HullCtx);
             TBarriersSpaceMerger merger(
                 HullCtx->VCtx->Top->GType,
@@ -739,12 +741,12 @@ namespace {
             StartScan();
         }
 
-        void Handle(TEvTakeHullSnapshotResult::TPtr& ev) {
+        void Handle(typename TEvTakeHullSnapshotResult<TSstIndex>::TPtr& ev) {
             if (!ScanStarted || Phase == EPhase::Done ||
                     !std::exchange(SnapshotRequested, false)) {
                 return;
             }
-            THullDsSnap snapshot = std::move(ev->Get()->Snap);
+            THullDsSnap<TSstIndex> snapshot = std::move(ev->Get()->Snap);
             bool phaseComplete = false;
             const ui64 cpuStarted = ThreadCPUTime();
             ++ScanQuanta;
@@ -796,7 +798,7 @@ namespace {
             hFunc(NSyncLog::TEvSyncLogSpaceStatResult, Handle);
             hFunc(TEvChunkKeeperSpaceStatResult, Handle);
             hFunc(TEvSourceTimeout, Handle);
-            hFunc(TEvTakeHullSnapshotResult, Handle);
+            hFunc(TEvTakeHullSnapshotResult<TSstIndex>, Handle);
             cFunc(TEvents::TSystem::Wakeup, HandleWakeup);
             cFunc(TEvents::TSystem::PoisonPill, PassAway);
         })
@@ -883,7 +885,8 @@ namespace {
         std::vector<std::pair<ui32, TComponentState>> ChunkKeeper;
     };
 
-    class TVDiskSpaceReportManager : public TActorBootstrapped<TVDiskSpaceReportManager> {
+    template <class TSstIndex>
+    class TVDiskSpaceReportManager : public TActorBootstrapped<TVDiskSpaceReportManager<TSstIndex>> {
         using TThis = TVDiskSpaceReportManager;
         using TBase = TActorBootstrapped<TThis>;
         using TCounterGroup = TIntrusivePtr<NMonitoring::TDynamicCounters>;
@@ -1061,12 +1064,12 @@ namespace {
 
             ActiveAttemptId = NextAttemptId++;
             AttemptStarted = TActivationContext::Monotonic();
-            auto* worker = new TVDiskSpaceReportActor(
+            auto* worker = new TVDiskSpaceReportActor<TSstIndex>(
                 HullCtx,
                 HugeBlobCtx,
                 PDiskCtx,
                 SkeletonId,
-                SelfId(),
+                TThis::SelfId(),
                 HugeKeeperId,
                 SyncLogId,
                 ChunkKeeperId,
@@ -1463,6 +1466,7 @@ namespace {
 
 } // anonymous namespace
 
+    template <class TSstIndex>
     IActor* CreateVDiskSpaceReportManager(
             const TIntrusivePtr<THullCtx>& hullCtx,
             const std::shared_ptr<THugeBlobCtx>& hugeBlobCtx,
@@ -1477,7 +1481,7 @@ namespace {
             ui32 pdiskId,
             ui32 vdiskSlotId)
     {
-        return new TVDiskSpaceReportManager(
+        return new TVDiskSpaceReportManager<TSstIndex>(
             hullCtx,
             hugeBlobCtx,
             pdiskCtx,
@@ -1491,5 +1495,12 @@ namespace {
             pdiskId,
             vdiskSlotId);
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor* CreateVDiskSpaceReportManager<TSstIndex>(const TIntrusivePtr<THullCtx>&, \
+        const std::shared_ptr<THugeBlobCtx>&, const TPDiskCtxPtr&, const TActorId&, const TActorId&, \
+        const TActorId&, const TActorId&, bool, ui32, TControlWrapper, ui32, ui32);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // namespace NKikimr
