@@ -129,16 +129,17 @@ namespace NKikimr {
         activeActors.Insert(logNotifierAid, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
         Fields->SetLogNotifierActorId(logNotifierAid);
         // actor for LogoBlobs DB
-        HullDs->LogoBlobs->LIActor = ctx.RegisterWithSameMailbox(CreateLogoBlobsActor(config, HullDs, hullLogCtx,
-            Fields->HugeBlobCtx, Fields->MinHugeBlobInBytes, loggerId, Fields->LogoBlobsRunTimeCtx, syncLogFirstLsnToKeep));
+        HullDs->LogoBlobs->LIActor = ctx.RegisterWithSameMailbox(CreateLogoBlobsActor(config, HullDs->HullCtx,
+            HullDs->Barriers, hullLogCtx, Fields->HugeBlobCtx, Fields->MinHugeBlobInBytes, loggerId,
+            Fields->LogoBlobsRunTimeCtx, syncLogFirstLsnToKeep));
         activeActors.Insert(HullDs->LogoBlobs->LIActor, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
         // actor for Blocks DB
-        HullDs->Blocks->LIActor = ctx.RegisterWithSameMailbox(CreateBlocksActor(config, HullDs, hullLogCtx, loggerId,
-            Fields->BlocksRunTimeCtx, syncLogFirstLsnToKeep));
+        HullDs->Blocks->LIActor = ctx.RegisterWithSameMailbox(CreateBlocksActor(config, HullDs->HullCtx,
+            HullDs->Barriers, hullLogCtx, loggerId, Fields->BlocksRunTimeCtx, syncLogFirstLsnToKeep));
         activeActors.Insert(HullDs->Blocks->LIActor, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
         // actor for Barriers DB
-        HullDs->Barriers->LIActor = ctx.RegisterWithSameMailbox(CreateBarriersActor(config, HullDs, hullLogCtx, loggerId,
-            Fields->BarriersRunTimeCtx, syncLogFirstLsnToKeep));
+        HullDs->Barriers->LIActor = ctx.RegisterWithSameMailbox(CreateBarriersActor(config, HullDs->HullCtx,
+            HullDs->Barriers, hullLogCtx, loggerId, Fields->BarriersRunTimeCtx, syncLogFirstLsnToKeep));
         activeActors.Insert(HullDs->Barriers->LIActor, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
 
         // create delayed huge blob deleter actor only for LogoBlobs level index as huge blobs are only possible
@@ -320,8 +321,8 @@ namespace NKikimr {
 
         // run compaction if required
         YDB_LOG_DEBUG_CTX(ctx, VDISKP(HullDs->HullCtx->VCtx->VDiskLogPrefix, "Try to schedule fresh compaction of Blocks in AddBlockCmd"));
-        CompactFreshSegmentIfRequired<TKeyBlock, TMemRecBlock>(HullDs, nullptr, 0, Fields->BlocksRunTimeCtx, ctx, false,
-            Fields->AllowGarbageCollection);
+        CompactFreshSegmentIfRequired<TKeyBlock, TMemRecBlock>(HullDs->HullCtx, HullDs->Barriers, nullptr, 0,
+            Fields->BlocksRunTimeCtx, ctx, false, Fields->AllowGarbageCollection);
     }
 
     ////////////////////////////////////////////////////////////////////////
@@ -507,8 +508,8 @@ namespace NKikimr {
         YDB_LOG_DEBUG_CTX(ctx, VDISKP(HullDs->HullCtx->VCtx->VDiskLogPrefix, "Try to schedule fresh compaction of LogoBlobs in AddGCCmd"));
         CompactFreshLogoBlobsIfRequired(ctx);
         YDB_LOG_DEBUG_CTX(ctx, VDISKP(HullDs->HullCtx->VCtx->VDiskLogPrefix, "Try to schedule fresh compaction of Barriers in AddGCCmd"));
-        CompactFreshSegmentIfRequired<TKeyBarrier, TMemRecBarrier>(HullDs, nullptr, 0, Fields->BarriersRunTimeCtx, ctx,
-            false, Fields->AllowGarbageCollection);
+        CompactFreshSegmentIfRequired<TKeyBarrier, TMemRecBarrier>(HullDs->HullCtx, HullDs->Barriers, nullptr, 0,
+            Fields->BarriersRunTimeCtx, ctx, false, Fields->AllowGarbageCollection);
     }
 
     void THull::CollectPhantoms(
@@ -649,31 +650,32 @@ namespace NKikimr {
         YDB_LOG_DEBUG_CTX(ctx, VDISKP(HullDs->HullCtx->VCtx->VDiskLogPrefix, "Try to schedule fresh compaction of LogoBlobs in AddSyncDataCmd"));
         CompactFreshLogoBlobsIfRequired(ctx);
         YDB_LOG_DEBUG_CTX(ctx, VDISKP(HullDs->HullCtx->VCtx->VDiskLogPrefix, "Try to schedule fresh compaction of Blocks in AddSyncDataCmd"));
-        CompactFreshSegmentIfRequired<TKeyBlock, TMemRecBlock>(HullDs, nullptr, 0, Fields->BlocksRunTimeCtx, ctx, false,
-            Fields->AllowGarbageCollection);
+        CompactFreshSegmentIfRequired<TKeyBlock, TMemRecBlock>(HullDs->HullCtx, HullDs->Barriers, nullptr, 0,
+            Fields->BlocksRunTimeCtx, ctx, false, Fields->AllowGarbageCollection);
         YDB_LOG_DEBUG_CTX(ctx, VDISKP(HullDs->HullCtx->VCtx->VDiskLogPrefix, "Try to schedule fresh compaction of Barriers in AddSyncDataCmd"));
-        CompactFreshSegmentIfRequired<TKeyBarrier, TMemRecBarrier>(HullDs, nullptr, 0, Fields->BarriersRunTimeCtx, ctx,
-            false, Fields->AllowGarbageCollection);
+        CompactFreshSegmentIfRequired<TKeyBarrier, TMemRecBarrier>(HullDs->HullCtx, HullDs->Barriers, nullptr, 0,
+            Fields->BarriersRunTimeCtx, ctx, false, Fields->AllowGarbageCollection);
     }
 
     // run fresh segment or fresh appendix compaction if required
     template <class TKey, class TMemRec>
     void CompactFreshIfRequired(
             const TActorContext &ctx,
-            TIntrusivePtr<THullDs> &hullDs,
+            const THullCtxPtr &hullCtx,
+            const TIntrusivePtr<TBarriersDs> &barriers,
             std::shared_ptr<TLevelIndexRunTimeCtx<TKey, TMemRec>> &rtCtx,
             TLevelIndex<TKey, TMemRec> &levelIndex,
             bool allowGarbageCollection)
     {
         // try to start fresh compaction
-        bool freshSegmentCompaction = CompactFreshSegmentIfRequired<TKey, TMemRec>(hullDs, nullptr, 0, rtCtx, ctx, false,
-            allowGarbageCollection);
+        bool freshSegmentCompaction = CompactFreshSegmentIfRequired<TKey, TMemRec>(hullCtx, barriers, nullptr, 0, rtCtx,
+            ctx, false, allowGarbageCollection);
         if (!freshSegmentCompaction) {
             // if not, try to start appendix compaction
             auto cjob = levelIndex.CompactFreshAppendix();
             if (!cjob.Empty()) {
                 // we don't save actorId, because the actor we born only has Bootstrap method and that's all
-                RunFreshAppendixCompaction<TKey, TMemRec>(ctx, hullDs->HullCtx->VCtx,
+                RunFreshAppendixCompaction<TKey, TMemRec>(ctx, hullCtx->VCtx,
                         levelIndex.LIActor, std::move(cjob));
             }
         }
@@ -691,7 +693,7 @@ namespace NKikimr {
             TLsnSeg s(curLsn, curLsn + logoBlobsCount - 1);
             ReplaySyncDataCmd_LogoBlobsBatch(ctx, std::move(freshBatch.LogoBlobs), s, THullDbRecovery::NORMAL);
             curLsn += logoBlobsCount;
-            CompactFreshIfRequired<TKeyLogoBlob, TMemRecLogoBlob>(ctx, HullDs,
+            CompactFreshIfRequired<TKeyLogoBlob, TMemRecLogoBlob>(ctx, HullDs->HullCtx, HullDs->Barriers,
                     Fields->LogoBlobsRunTimeCtx, *HullDs->LogoBlobs, Fields->AllowGarbageCollection);
         }
 
@@ -709,7 +711,7 @@ namespace NKikimr {
 
             ReplaySyncDataCmd_BlocksBatch(ctx, std::move(freshBatch.Blocks), s, THullDbRecovery::NORMAL);
             // curLsn already updated in cycle
-            CompactFreshIfRequired<TKeyBlock, TMemRecBlock>(ctx, HullDs,
+            CompactFreshIfRequired<TKeyBlock, TMemRecBlock>(ctx, HullDs->HullCtx, HullDs->Barriers,
                 Fields->BlocksRunTimeCtx, *HullDs->Blocks, Fields->AllowGarbageCollection);
         }
 
@@ -718,7 +720,7 @@ namespace NKikimr {
             TLsnSeg s(curLsn, curLsn + barriersCount - 1);
             ReplaySyncDataCmd_BarriersBatch(ctx, std::move(freshBatch.Barriers), s, THullDbRecovery::NORMAL);
             curLsn += barriersCount;
-            CompactFreshIfRequired<TKeyBarrier, TMemRecBarrier>(ctx, HullDs,
+            CompactFreshIfRequired<TKeyBarrier, TMemRecBarrier>(ctx, HullDs->HullCtx, HullDs->Barriers,
                 Fields->BarriersRunTimeCtx, *HullDs->Barriers, Fields->AllowGarbageCollection);
         }
         Y_VERIFY_S(curLsn == seg.Last + 1, HullDs->HullCtx->VCtx->VDiskLogPrefix);
@@ -780,11 +782,11 @@ namespace NKikimr {
                 CompactFreshLogoBlobsIfRequired(ctx);
                 break;
             case EHullDbType::Blocks:
-                CompactFreshSegmentIfRequired<TKeyBlock, TMemRecBlock>(HullDs, nullptr, 0,
+                CompactFreshSegmentIfRequired<TKeyBlock, TMemRecBlock>(HullDs->HullCtx, HullDs->Barriers, nullptr, 0,
                     Fields->BlocksRunTimeCtx, ctx, false, Fields->AllowGarbageCollection);
                 break;
             case EHullDbType::Barriers:
-                CompactFreshSegmentIfRequired<TKeyBarrier, TMemRecBarrier>(HullDs, nullptr, 0,
+                CompactFreshSegmentIfRequired<TKeyBarrier, TMemRecBarrier>(HullDs->HullCtx, HullDs->Barriers, nullptr, 0,
                     Fields->BarriersRunTimeCtx, ctx, false, Fields->AllowGarbageCollection);
                 break;
             default:
@@ -872,8 +874,9 @@ namespace NKikimr {
     }
 
     void THull::CompactFreshLogoBlobsIfRequired(const TActorContext& ctx) {
-        CompactFreshSegmentIfRequired<TKeyLogoBlob, TMemRecLogoBlob>(HullDs, Fields->HugeBlobCtx,
-            Fields->MinHugeBlobInBytes, Fields->LogoBlobsRunTimeCtx, ctx, false, Fields->AllowGarbageCollection);
+        CompactFreshSegmentIfRequired<TKeyLogoBlob, TMemRecLogoBlob>(HullDs->HullCtx, HullDs->Barriers,
+            Fields->HugeBlobCtx, Fields->MinHugeBlobInBytes, Fields->LogoBlobsRunTimeCtx, ctx, false,
+            Fields->AllowGarbageCollection);
     }
 
 } // NKikimr

@@ -423,7 +423,8 @@ namespace NKikimr {
             return NKikimrServices::TActivity::VDISK_COMPACTION;
         }
 
-        THullCompaction(const THullDs& hullDs,
+        THullCompaction(const THullCtxPtr& hullCtx,
+                        const TIntrusivePtr<TBarriersDs>& barriers,
                         const std::shared_ptr<TLevelIndexRunTimeCtx> &rtCtx,
                         THugeBlobCtxPtr hugeBlobCtx,
                         ui32 minHugeBlobInBytes,
@@ -439,7 +440,7 @@ namespace NKikimr {
                         bool planned = false,
                         bool noNewHugeSlots = false)
             : TActorBootstrapped<TThis>()
-            , HullCtx(hullDs.HullCtx)
+            , HullCtx(hullCtx)
             , PDiskCtx(rtCtx->PDiskCtx)
             , LIActor(rtCtx->LevelIndex->LIActor)
             , FreshSegment(std::move(freshSegment))
@@ -454,7 +455,7 @@ namespace NKikimr {
         {
             // Capture on the level index mailbox before the worker enters the batch pool.
             if constexpr (!std::is_same_v<TKey, TKeyBlock>) {
-                BarriersMemViewSnap.emplace(hullDs.Barriers->GetMemViewSnapshot());
+                BarriersMemViewSnap.emplace(barriers->GetMemViewSnapshot());
             }
             if constexpr (std::is_same_v<TKey, TKeyLogoBlob>) {
                 LevelSnap.emplace(rtCtx->LevelIndex->GetIndexSnapshot());

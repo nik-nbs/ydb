@@ -255,8 +255,9 @@ namespace NKikimr {
             auto check = [&]<class TKey, class TMemRec>(auto& index, const TKey& key, const TMemRec& memRec) {
                 const i64 beforeWrites = indexBytes->Val();
                 index.PutToFresh(1, key, memRec);
-                std::unique_ptr<IActor> selector(NHullComp::CreateSelectorActor(false, *env.Ds, index, params,
-                    recipient, std::make_unique<NHullComp::TTask<TKey, TMemRec>>(), false));
+                std::unique_ptr<IActor> selector(NHullComp::CreateSelectorActor(false, env.Ds->HullCtx,
+                    env.Ds->Barriers, index, params, recipient,
+                    std::make_unique<NHullComp::TTask<TKey, TMemRec>>(), false));
 
                 env.Contexts.RetireFresh(index);
 

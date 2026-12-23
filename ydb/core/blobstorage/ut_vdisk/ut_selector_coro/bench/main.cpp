@@ -47,8 +47,8 @@ public:
     void Bootstrap() {
         Become(&TBatch::Receive);
         for (auto& input : Inputs) {
-            Register(CreateSelectorActor(UseCoroutine, *input->Ds, *input->Index, input->Params, SelfId(),
-                std::make_unique<TTask<TKeyLogoBlob, TMemRecLogoBlob>>(), false));
+            Register(CreateSelectorActor(UseCoroutine, input->Ds->HullCtx, input->Ds->Barriers, *input->Index,
+                input->Params, SelfId(), std::make_unique<TTask<TKeyLogoBlob, TMemRecLogoBlob>>(), false));
         }
     }
 };

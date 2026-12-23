@@ -436,13 +436,13 @@ namespace NKikimr {
     void THullDbRecovery::BuildBarrierCache()
     {
         if (HullDs->HullCtx->BarrierValidation) {
-            BarrierCache.Build(HullDs.Get());
+            BarrierCache.Build(HullDs->HullCtx, *HullDs->Barriers);
         }
     }
 
     void THullDbRecovery::BuildBlocksCache()
     {
-        BlocksCache.Build(HullDs.Get());
+        BlocksCache.Build(HullDs->HullCtx, HullDs->Blocks);
         if (HullDs && HullDs->Barriers) {
             // Mark them in one go: the set covers every tablet ever completely deleted on this
             // group, so a per-tablet purge of the barriers index would grow without bound.

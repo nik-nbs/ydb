@@ -77,20 +77,20 @@ namespace NKikimr {
         }
     }
 
-    void TBlocksCache::Build(const THullDs *hullDs) {
+    void TBlocksCache::Build(const THullCtxPtr &hullCtx, const TIntrusivePtr<TBlocksDs> &blocks) {
         Y_ABORT_UNLESS(!Initialized);
         Initialized = true;
 
-        if (!hullDs) {
+        if (!hullCtx) {
             // for debug purpose
             return;
         }
 
-        TIndexRecordMerger<TKeyBlock, TMemRecBlock> merger(hullDs->HullCtx->VCtx->Top->GType);
+        TIndexRecordMerger<TKeyBlock, TMemRecBlock> merger(hullCtx->VCtx->Top->GType);
         // take a snapshot of all blocks; we don't care about LSN's here,
         // because there should be no data in fresh segment at this point of time
-        TBlocksSnapshot snapshot(hullDs->Blocks->GetIndexSnapshot());
-        TBlocksSnapshot::TForwardIterator it(hullDs->HullCtx, &snapshot);
+        TBlocksSnapshot snapshot(blocks->GetIndexSnapshot());
+        TBlocksSnapshot::TForwardIterator it(hullCtx, &snapshot);
 
         auto callback = [&] (TKeyBlock key, auto* merger) -> bool {
             ui32 blockedGen = merger->GetMemRec().BlockedGeneration;
