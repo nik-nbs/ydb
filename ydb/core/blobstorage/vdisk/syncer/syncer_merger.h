@@ -29,9 +29,10 @@ struct TEvStartIndexMerger
 };
 
 // The merger tells the skeleton with TEvGone when it is done.
+template <class TSstIndex>
 IActor* CreateIndexMergerActor(
     const TActorId& schedulerActorId,
     const TEvStartIndexMerger& request,
-    const THullDs& hullDs);
+    const THullDs<TSstIndex>& hullDs);
 
 } // namespace NKikimr::NSyncer

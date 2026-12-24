@@ -17,10 +17,10 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // THullChange
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    struct THullChange : public TEventLocal<THullChange<TKey, TMemRec>, TEvBlobStorage::EvHullChange> {
+    template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
+    struct THullChange : public TEventLocal<THullChange<TKey, TMemRec, TSstIndex>, TEvBlobStorage::EvHullChange> {
         typedef ::NKikimr::TFreshSegment<TKey, TMemRec> TFreshSegment;
-        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec> TOrderedLevelSegments;
+        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec, TSstIndex> TOrderedLevelSegments;
         typedef TIntrusivePtr<TOrderedLevelSegments> TOrderedLevelSegmentsPtr;
 
         // some reserved chunks left, we can reuse them
@@ -45,25 +45,25 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // THullCompaction
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec, class TIterator>
-    class THullCompaction : public TActorBootstrapped<THullCompaction<TKey, TMemRec, TIterator>> {
+    template <class TKey, class TMemRec, class TSstIndex, class TIterator>
+    class THullCompaction : public TActorBootstrapped<THullCompaction<TKey, TMemRec, TSstIndex, TIterator>> {
 
-        typedef ::NKikimr::TLevelIndex<TKey, TMemRec> TLevelIndex;
-        typedef ::NKikimr::TLevelSegment<TKey, TMemRec> TLevelSegment;
-        typedef ::NKikimr::THullChange<TKey, TMemRec> THullChange;
-        typedef ::NKikimr::THullCompaction<TKey, TMemRec, TIterator> TThis;
-        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec> TOrderedLevelSegments;
+        typedef ::NKikimr::TLevelIndex<TKey, TMemRec, TSstIndex> TLevelIndex;
+        typedef ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex> TLevelSegment;
+        typedef ::NKikimr::THullChange<TKey, TMemRec, TSstIndex> THullChange;
+        typedef ::NKikimr::THullCompaction<TKey, TMemRec, TSstIndex, TIterator> TThis;
+        typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec, TSstIndex> TOrderedLevelSegments;
         typedef TIntrusivePtr<TOrderedLevelSegments> TOrderedLevelSegmentsPtr;
-        typedef ::NKikimr::THullSegmentsLoaded<TKey, TMemRec> THullSegmentsLoaded;
-        typedef ::NKikimr::TOrderedLevelSegmentsLoader<TKey, TMemRec> TOrderedLevelSegmentsLoader;
+        typedef ::NKikimr::THullSegmentsLoaded<TKey, TMemRec, TSstIndex> THullSegmentsLoaded;
+        typedef ::NKikimr::TOrderedLevelSegmentsLoader<TKey, TMemRec, TSstIndex> TOrderedLevelSegmentsLoader;
         typedef ::NKikimr::THandoffMap<TKey, TMemRec> THandoffMap;
         typedef TIntrusivePtr<THandoffMap> THandoffMapPtr;
         typedef ::NKikimr::TFreshSegment<TKey, TMemRec> TFreshSegment;
         typedef ::NKikimr::TFreshSegmentSnapshot<TKey, TMemRec> TFreshSegmentSnapshot;
-        typedef ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec> TLevelIndexSnapshot;
-        typedef ::NKikimr::TLevelIndexRunTimeCtx<TKey, TMemRec> TLevelIndexRunTimeCtx;
+        typedef ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex> TLevelIndexSnapshot;
+        typedef ::NKikimr::TLevelIndexRunTimeCtx<TKey, TMemRec, TSstIndex> TLevelIndexRunTimeCtx;
 
-        using THullCompactionWorker = NKikimr::THullCompactionWorker<TKey, TMemRec, TIterator>;
+        using THullCompactionWorker = NKikimr::THullCompactionWorker<TKey, TMemRec, TSstIndex, TIterator>;
 
         friend class TActorBootstrapped<TThis>;
 

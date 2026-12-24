@@ -7,7 +7,8 @@
 
 namespace NKikimr {
 
-    TScrubCoroImpl::TScrubCoroImpl(TScrubContext::TPtr scrubCtx, NKikimrVDiskData::TScrubEntrypoint scrubEntrypoint,
+    template <class TSstIndex>
+    TScrubCoroImpl<TSstIndex>::TScrubCoroImpl(TScrubContext::TPtr scrubCtx, NKikimrVDiskData::TScrubEntrypoint scrubEntrypoint,
             ui64 scrubEntrypointLsn)
         : TActorCoroImpl(64_KB)
         , ScrubCtx(std::move(scrubCtx))
@@ -24,7 +25,8 @@ namespace NKikimr {
         , ScrubEntrypointLsn(scrubEntrypointLsn)
     {}
 
-    void TScrubCoroImpl::ProcessUnexpectedEvent(TAutoPtr<IEventHandle> ev) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::ProcessUnexpectedEvent(TAutoPtr<IEventHandle> ev) {
         switch (const ui32 type = ev->GetTypeRewrite()) {
             hFunc(NMon::TEvHttpInfo, Handle);
             fFunc(TEvBlobStorage::EvScrubAwait, HandleScrubAwait);
@@ -34,7 +36,7 @@ namespace NKikimr {
             hFunc(TEvNonrestoredCorruptedBlobNotify, Handle);
             hFunc(NPDisk::TEvLogResult, Handle);
             hFunc(NPDisk::TEvCutLog, Handle);
-            hFunc(TEvTakeHullSnapshotResult, Handle);
+            hTemplFunc(TEvTakeHullSnapshotResult<TSstIndex>, Handle);
 
             case TEvents::TSystem::Poison:
                 throw TExPoison();
@@ -44,22 +46,26 @@ namespace NKikimr {
         }
     }
 
-    void TScrubCoroImpl::HandleScrubAwait(TAutoPtr<IEventHandle> ev) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::HandleScrubAwait(TAutoPtr<IEventHandle> ev) {
         ScrubAwaitQueue.emplace(ScrubIterationCounter + 1, std::make_pair(ev->Sender, ev->Cookie));
     }
 
-    void TScrubCoroImpl::HandleGenerationChange(TAutoPtr<IEventHandle> ev) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::HandleGenerationChange(TAutoPtr<IEventHandle> ev) {
         const auto& newInfo = ev->Get<TEvVGenerationChange>()->NewInfo;
         GroupGeneration = newInfo->GroupGeneration;
         IsBridgePart = newInfo->GetBridgeProxyGroupId().has_value();
         ForwardToBlobRecoveryActor(ev);
     }
 
-    void TScrubCoroImpl::ForwardToBlobRecoveryActor(TAutoPtr<IEventHandle> ev) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::ForwardToBlobRecoveryActor(TAutoPtr<IEventHandle> ev) {
         Send(IEventHandle::Forward(std::move(ev), BlobRecoveryActorId));
     }
 
-    void TScrubCoroImpl::Run() {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::Run() {
         // unpack entrypoint
         for (const auto& item : ScrubEntrypoint.GetUnreadableBlobs()) {
             UnreadableBlobs.emplace(LogoBlobIDFromLogoBlobID(item.GetBlobId()), TUnreadableBlobState(
@@ -97,7 +103,8 @@ namespace NKikimr {
         Send(IEventHandle::Create(TEvents::TSystem::Poison, 0, std::exchange(BlobRecoveryActorId, {}), {}, nullptr, 0));
     }
 
-    void TScrubCoroImpl::RequestState() {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::RequestState() {
         YDB_LOG_DEBUG_CTX(GetActorContext(), VDISKP(LogPrefix, "requesting scrub state"),
             {"marker", "VDS01"});
         Send(MakeBlobStorageNodeWardenID(SelfActorId.NodeId()), new TEvBlobStorage::TEvControllerScrubQueryStartQuantum(
@@ -122,13 +129,14 @@ namespace NKikimr {
             {"state", State});
     }
 
-    void TScrubCoroImpl::Quantum() {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::Quantum() {
         TakeSnapshot();
 
         // create an ordered set of available SSTs
         auto& slice = Snap->LogoBlobsSnap.SliceSnap;
         using T = std::decay_t<decltype(slice)>;
-        T::TSstIterator iter(&slice);
+        typename T::TSstIterator iter(&slice);
         std::vector<TLevelSegmentPtr> segs;
         for (iter.SeekToFirst(); iter.Valid(); iter.Next()) {
             segs.push_back(iter.Get().SstPtr);
@@ -193,7 +201,8 @@ namespace NKikimr {
         }
     }
 
-    void TScrubCoroImpl::CommitStateUpdate() {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::CommitStateUpdate() {
         YDB_LOG_INFO_CTX(GetActorContext(), VDISKP(LogPrefix, "reporting scrub complete"),
             {"marker", "VDS05"},
             {"state", State},
@@ -219,7 +228,8 @@ namespace NKikimr {
         IssueEntrypoint();
     }
 
-    void TScrubCoroImpl::IssueEntrypoint() {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::IssueEntrypoint() {
         // prepare entrypoint record
         ScrubEntrypoint.ClearUnreadableBlobs();
         for (const auto& [blobId, state] : UnreadableBlobs) {
@@ -243,35 +253,41 @@ namespace NKikimr {
             NPDisk::TEvLog::TCallback()));
     }
 
-    void TScrubCoroImpl::Handle(NPDisk::TEvLogResult::TPtr ev) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::Handle(NPDisk::TEvLogResult::TPtr ev) {
         if (ev->Get()->Status == NKikimrProto::OK) {
             auto& lastItem = ev->Get()->Results.back();
             Send(ScrubCtx->LogCutterId, NActors::NewEvent<TEvVDiskCutLog>(TEvVDiskCutLog::Scrub, lastItem.Lsn));
         }
     }
 
-    void TScrubCoroImpl::Handle(NPDisk::TEvCutLog::TPtr ev) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::Handle(NPDisk::TEvCutLog::TPtr ev) {
         if (ScrubEntrypointLsn < ev->Get()->FreeUpToLsn) {
             IssueEntrypoint();
         }
     }
 
-    TIntrusivePtr<IContiguousChunk> TScrubCoroImpl::AllocateRopeArenaChunk() {
+    template <class TSstIndex>
+    TIntrusivePtr<IContiguousChunk> TScrubCoroImpl<TSstIndex>::AllocateRopeArenaChunk() {
         return TRopeAlignedBuffer::Allocate(1 << 20); // 1 MB
     }
 
-    void TScrubCoroImpl::EnqueueCheckIntegrity(const TLogoBlobID& blobId, bool isHuge) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::EnqueueCheckIntegrity(const TLogoBlobID& blobId, bool isHuge) {
         CheckIntegrityPending.emplace_back(blobId, isHuge);
     }
 
-    void TScrubCoroImpl::CheckIntegrity() {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::CheckIntegrity() {
         for (const auto& [blobId, isHuge] : CheckIntegrityPending) {
             CheckIntegrity(blobId, isHuge);
         }
         CheckIntegrityPending.clear();
     }
 
-    void TScrubCoroImpl::CheckIntegrity(const TLogoBlobID& blobId, bool isHuge) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::CheckIntegrity(const TLogoBlobID& blobId, bool isHuge) {
         auto ev = NActors::MakeEventUnique<TEvBlobStorage::TEvCheckIntegrity>(blobId, TInstant::Max(),
                 NKikimrBlobStorage::EGetHandleClass::LowRead,
                 /*singleLine*/ true, /*omitDataInfoUnlessError*/ true);
@@ -335,10 +351,33 @@ namespace NKikimr {
         }
     }
 
+    template <class TSstIndex>
     IActor *CreateScrubActor(TScrubContext::TPtr scrubCtx, NKikimrVDiskData::TScrubEntrypoint scrubEntrypoint,
             ui64 scrubEntrypointLsn) {
-        return new TActorCoro(MakeHolder<TScrubCoroImpl>(std::move(scrubCtx), std::move(scrubEntrypoint),
+        return new TActorCoro(MakeHolder<TScrubCoroImpl<TSstIndex>>(std::move(scrubCtx), std::move(scrubEntrypoint),
             scrubEntrypointLsn), NKikimrServices::TActivity::BS_SCRUB_ACTOR);
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template TScrubCoroImpl<TSstIndex>::TScrubCoroImpl(TScrubContext::TPtr scrubCtx, NKikimrVDiskData::TScrubEntrypoint scrubEntrypoint, ui64 scrubEntrypointLsn); \
+    template void TScrubCoroImpl<TSstIndex>::ProcessUnexpectedEvent(TAutoPtr<IEventHandle> ev); \
+    template void TScrubCoroImpl<TSstIndex>::HandleScrubAwait(TAutoPtr<IEventHandle> ev); \
+    template void TScrubCoroImpl<TSstIndex>::HandleGenerationChange(TAutoPtr<IEventHandle> ev); \
+    template void TScrubCoroImpl<TSstIndex>::ForwardToBlobRecoveryActor(TAutoPtr<IEventHandle> ev); \
+    template void TScrubCoroImpl<TSstIndex>::Run(); \
+    template void TScrubCoroImpl<TSstIndex>::RequestState(); \
+    template void TScrubCoroImpl<TSstIndex>::Quantum(); \
+    template void TScrubCoroImpl<TSstIndex>::CommitStateUpdate(); \
+    template void TScrubCoroImpl<TSstIndex>::IssueEntrypoint(); \
+    template void TScrubCoroImpl<TSstIndex>::Handle(NPDisk::TEvLogResult::TPtr ev); \
+    template void TScrubCoroImpl<TSstIndex>::Handle(NPDisk::TEvCutLog::TPtr ev); \
+    template TIntrusivePtr<IContiguousChunk> TScrubCoroImpl<TSstIndex>::AllocateRopeArenaChunk(); \
+    template void TScrubCoroImpl<TSstIndex>::EnqueueCheckIntegrity(const TLogoBlobID& blobId, bool isHuge); \
+    template void TScrubCoroImpl<TSstIndex>::CheckIntegrity(); \
+    template void TScrubCoroImpl<TSstIndex>::CheckIntegrity(const TLogoBlobID& blobId, bool isHuge); \
+    template IActor *CreateScrubActor<TSstIndex>(TScrubContext::TPtr scrubCtx, \
+        NKikimrVDiskData::TScrubEntrypoint scrubEntrypoint, ui64 scrubEntrypointLsn);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

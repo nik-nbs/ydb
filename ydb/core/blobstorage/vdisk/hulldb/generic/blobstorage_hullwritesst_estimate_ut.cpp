@@ -17,7 +17,7 @@ namespace NKikimr {
     // Fresh compaction does, and the chunks the writer actually used must never exceed the estimate.
     Y_UNIT_TEST_SUITE(TFreshOutputEstimateVsWriter) {
 
-        using TWriter = TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>::TWriter;
+        using TWriter = TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TSplitLogoBlobSstIndex>::TWriter;
         using TMerger = TCompactRecordMerger<TKeyLogoBlob, TMemRecLogoBlob>;
 
         struct TConfig {

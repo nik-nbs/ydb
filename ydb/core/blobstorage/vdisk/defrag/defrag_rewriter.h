@@ -33,6 +33,7 @@ namespace NKikimr {
     // VDISK DEFRAG REWRITER
     // Rewrites selected huge blobs to free up some Huge Heap chunks
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor* CreateDefragRewriter(
         const std::shared_ptr<TDefragCtx> &dCtx,
         const TVDiskID &selfVDiskId,

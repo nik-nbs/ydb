@@ -13,13 +13,13 @@ namespace NKikimr {
         ////////////////////////////////////////////////////////////////////////////
         // NHullComp::TStrategyStorageRatio
         ////////////////////////////////////////////////////////////////////////////
-        template <class TKey, class TMemRec>
+        template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
         class TStrategyStorageRatio {
         public:
-            using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>;
-            typedef ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec> TLevelSliceSnapshot;
+            using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>;
+            typedef ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec, TSstIndex> TLevelSliceSnapshot;
             typedef typename TLevelSliceSnapshot::TSstIterator TSstIterator;
-            typedef ::NKikimr::TLevelSegment<TKey, TMemRec> TLevelSegment;
+            typedef ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex> TLevelSegment;
             typedef TIntrusivePtr<TLevelSegment> TLevelSegmentPtr;
             typedef typename TLevelSegment::TLevelSstPtr TLevelSstPtr;
             typedef typename TLevelSegment::TMemIterator TMemIterator;

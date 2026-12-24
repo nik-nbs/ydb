@@ -11,11 +11,12 @@ namespace NKikimr {
     // Reads part of snapshot, starting from given key*
     // Passes away when TEvVSyncFullResult is sent
     class TDb;
+    template <class TSstIndex>
     IActor* CreateHullSyncFullActorLegacyProtocol(
             const TIntrusivePtr<TVDiskConfig> &config,
             const TIntrusivePtr<THullCtx> &hullCtx,
             const TActorId &parentId,
-            THullDsSnap &&fullSnap,
+            THullDsSnap<TSstIndex> &&fullSnap,
             const TSyncState& syncState,
             const TVDiskID& selfVDiskId,
             const std::shared_ptr<NMonGroup::TVDiskIFaceGroup>& ifaceMonGroup,
@@ -27,12 +28,13 @@ namespace NKikimr {
             NKikimrBlobStorage::ESyncFullStage stage);
 
     // The worker keeps the scan position and owns the snapshot until the Hull scan finishes.
+    template <class TSstIndex>
     IActor* CreateHullSyncFullActorUnorderedDataProtocol(
         const TIntrusivePtr<TVDiskConfig> &config,
         const TIntrusivePtr<THullCtx> &hullCtx,
         const TActorId &parentId,
         const TActorId& syncLogActorId,
-        THullDsSnap &&fullSnap,
+        THullDsSnap<TSstIndex> &&fullSnap,
         const TSyncState& syncState,
         const TVDiskID& selfVDiskId,
         const std::shared_ptr<NMonGroup::TVDiskIFaceGroup>& ifaceMonGroup,

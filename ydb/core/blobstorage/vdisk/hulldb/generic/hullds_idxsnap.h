@@ -5,21 +5,18 @@
 
 namespace NKikimr {
 
-    template <class TKey, class TMemRec>
-    class TLevelIndex;
-
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLevelIndexSnapshot
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex>
     class TLevelIndexSnapshot {
     protected:
-        typedef ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec> TLevelSliceSnapshot;
-        typedef ::NKikimr::TLevelSlice<TKey, TMemRec> TLevelSlice;
+        typedef ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec, TSstIndex> TLevelSliceSnapshot;
+        typedef ::NKikimr::TLevelSlice<TKey, TMemRec, TSstIndex> TLevelSlice;
         typedef TIntrusivePtr<TLevelSlice> TLevelSlicePtr;
         typedef ::NKikimr::TFreshData<TKey, TMemRec> TFreshData;
         typedef ::NKikimr::TFreshDataSnapshot<TKey, TMemRec> TFreshDataSnapshot;
-        friend class TLevelIndex<TKey, TMemRec>;
+        friend class TLevelIndex<TKey, TMemRec, TSstIndex>;
 
         // TLevelIndexSnapshot is created via TLevelIndex::GetSnapshot
         TLevelIndexSnapshot(const TLevelSlicePtr &slice, TFreshDataSnapshot &&freshSnap, ui32 level0SegsNum,
@@ -68,7 +65,7 @@ namespace NKikimr {
         TIntrusivePtr<TDelayedCompactionDeleterNotifier> Notifier;
     };
 
-    extern template class TLevelIndexSnapshot<TKeyLogoBlob, TMemRecLogoBlob>;
+    extern template class TLevelIndexSnapshot<TKeyLogoBlob, TMemRecLogoBlob, TSplitLogoBlobSstIndex>;
     extern template class TLevelIndexSnapshot<TKeyBarrier, TMemRecBarrier>;
     extern template class TLevelIndexSnapshot<TKeyBlock, TMemRecBlock>;
 

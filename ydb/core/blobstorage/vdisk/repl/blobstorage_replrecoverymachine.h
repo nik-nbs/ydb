@@ -61,7 +61,7 @@ namespace NKikimr {
         ////////////////////////////////////////////////////////////////////////////
         class TRecoveryMachine {
         public:
-            using TRecoveredBlobInfo = TReplSstStreamWriter::TRecoveredBlobInfo;
+            using TRecoveredBlobInfo = TReplSstStreamWriterBase::TRecoveredBlobInfo;
             using TRecoveredBlobsQueue = TQueue<TRecoveredBlobInfo>;
 
             struct TPartSet {

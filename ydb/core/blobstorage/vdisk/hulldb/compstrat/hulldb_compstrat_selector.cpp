@@ -8,6 +8,8 @@
 #include "hulldb_compstrat_explicit.h"
 #include "hulldb_compstrat_emergency.h"
 
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
+
 namespace NKikimr {
     namespace NHullComp {
 
@@ -16,18 +18,20 @@ namespace NKikimr {
         ///////////////////////////////////////////////////////////////////////////////////////
         // LogoBlobs
         ///////////////////////////////////////////////////////////////////////////////////////
-        template <>
-        EAction TStrategy<TKeyLogoBlob, TMemRecLogoBlob>::SelectAction() {
+        template <class TKey, class TMemRec, class TSstIndex>
+        EAction TStrategy<TKey, TMemRec, TSstIndex>::SelectAction()
+            requires std::is_same_v<TKey, TKeyLogoBlob>
+        {
             EAction action = ActNothing;
 
-            using TStrategyExplicit = NHullComp::TStrategyExplicit<TKeyLogoBlob, TMemRecLogoBlob>;
-            using TStrategyBalance = NHullComp::TStrategyBalance<TKeyLogoBlob, TMemRecLogoBlob>;
-            using TStrategyDelSst = NHullComp::TStrategyDelSst<TKeyLogoBlob, TMemRecLogoBlob>;
-            using TStrategyFreeSpace = NHullComp::TStrategyFreeSpace<TKeyLogoBlob, TMemRecLogoBlob>;
-            using TStrategyPromoteSsts = NHullComp::TStrategyPromoteSsts<TKeyLogoBlob, TMemRecLogoBlob>;
-            using TStrategyStorageRatio = NHullComp::TStrategyStorageRatio<TKeyLogoBlob, TMemRecLogoBlob>;
-            using TStrategySqueeze = NHullComp::TStrategySqueeze<TKeyLogoBlob, TMemRecLogoBlob>;
-            using TStrategyEmergency = NHullComp::TStrategyEmergency<TKeyLogoBlob, TMemRecLogoBlob>;
+            using TStrategyExplicit = NHullComp::TStrategyExplicit<TKey, TMemRec, TSstIndex>;
+            using TStrategyBalance = NHullComp::TStrategyBalance<TKey, TMemRec, TSstIndex>;
+            using TStrategyDelSst = NHullComp::TStrategyDelSst<TKey, TMemRec, TSstIndex>;
+            using TStrategyFreeSpace = NHullComp::TStrategyFreeSpace<TKey, TMemRec, TSstIndex>;
+            using TStrategyPromoteSsts = NHullComp::TStrategyPromoteSsts<TKey, TMemRec, TSstIndex>;
+            using TStrategyStorageRatio = NHullComp::TStrategyStorageRatio<TKey, TMemRec, TSstIndex>;
+            using TStrategySqueeze = NHullComp::TStrategySqueeze<TKey, TMemRec, TSstIndex>;
+            using TStrategyEmergency = NHullComp::TStrategyEmergency<TKey, TMemRec, TSstIndex>;
 
             // calculate storage ratio and gather space consumption statistics
             Y_ABORT_UNLESS(BarriersMemViewSnap);
@@ -83,6 +87,10 @@ namespace NKikimr {
             }
             return action;
         }
+
+#define INSTANTIATE(TSstIndex) template class TStrategy<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
+        VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
         ///////////////////////////////////////////////////////////////////////////////////////
         // Blocks

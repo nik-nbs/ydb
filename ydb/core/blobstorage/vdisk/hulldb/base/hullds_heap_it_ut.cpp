@@ -372,7 +372,7 @@ namespace NKikimr {
             TTestSampler sampler;
             sampler.GenRandLogoBlobOrderedSsts(50, 100, 100);
             auto logoBlobOrderedSsts = sampler.PrepareLogoBlobOrderedSsts();
-            TLevelSlice<TKeyLogoBlob, TMemRecLogoBlob>::TForwardIterator levelSliceIterator(hullCtx, logoBlobOrderedSsts);
+            TLevelSlice<TKeyLogoBlob, TMemRecLogoBlob, TTestSstIndex>::TForwardIterator levelSliceIterator(hullCtx, logoBlobOrderedSsts);
             ForwardIterationBenchmark(levelSliceIterator, "LevelSliceForwardIterator");
         }
 
@@ -381,7 +381,7 @@ namespace NKikimr {
             TTestSampler sampler;
             sampler.GenRandLogoBlobOrderedSsts(50, 100, 100);
             auto logoBlobOrderedSsts = sampler.PrepareLogoBlobOrderedSsts();
-            TLevelSlice<TKeyLogoBlob, TMemRecLogoBlob>::TBackwardIterator levelSliceIterator(hullCtx, logoBlobOrderedSsts);
+            TLevelSlice<TKeyLogoBlob, TMemRecLogoBlob, TTestSstIndex>::TBackwardIterator levelSliceIterator(hullCtx, logoBlobOrderedSsts);
             BackwardIterationBenchmark(levelSliceIterator, "LevelSliceBackwardIterator", CreateKey(1'000'000));
         }
     }

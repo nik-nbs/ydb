@@ -51,10 +51,6 @@ namespace NKikimr {
         ////////////////////////////////////////////////////////////////////////////
         class TSyncLogRecovery : public TThrRefBase {
         public:
-            using TLevelSegment = NKikimr::TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>;
-            using TLevelSegmentPtr = TIntrusivePtr<TLevelSegment>;
-
-        public:
             TSyncLogRecovery(const TString& logPrefix, std::unique_ptr<TSyncLogRepaired> &&repaired);
             void PutLogoBlob(
                 const TBlobStorageGroupType &gtype,

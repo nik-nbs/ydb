@@ -1,5 +1,4 @@
 #include "skeleton_oos_logic.h"
-#include <ydb/core/blobstorage/vdisk/hullop/blobstorage_hull.h>
 
 #define YDB_LOG_THIS_FILE_COMPONENT NKikimrServices::BS_SKELETON
 
@@ -132,9 +131,8 @@ namespace NKikimr {
 
     */
 
-    TOutOfSpaceLogic::TOutOfSpaceLogic(TIntrusivePtr<TVDiskContext> vctx, std::shared_ptr<THull> hull)
+    TOutOfSpaceLogic::TOutOfSpaceLogic(TIntrusivePtr<TVDiskContext> vctx)
         : VCtx(std::move(vctx))
-        , Hull(std::move(hull))
         , Stat(new TStat)
     {}
 

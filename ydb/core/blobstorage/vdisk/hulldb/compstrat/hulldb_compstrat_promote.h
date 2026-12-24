@@ -9,18 +9,18 @@ namespace NKikimr {
         ////////////////////////////////////////////////////////////////////////////
         // NHullComp::TStrategyPromoteSsts
         ////////////////////////////////////////////////////////////////////////////
-        template <class TKey, class TMemRec>
+        template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
         class TStrategyPromoteSsts {
         public:
-            typedef ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec> TLevelIndexSnapshot;
-            typedef ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec> TLevelSliceSnapshot;
+            typedef ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex> TLevelIndexSnapshot;
+            typedef ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec, TSstIndex> TLevelSliceSnapshot;
             typedef typename TLevelSliceSnapshot::TSstIterator TSstIterator;
-            typedef ::NKikimr::NHullComp::TTask<TKey, TMemRec> TTask;
-            typedef ::NKikimr::TLevelSegment<TKey, TMemRec> TLevelSegment;
+            typedef ::NKikimr::NHullComp::TTask<TKey, TMemRec, TSstIndex> TTask;
+            typedef ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex> TLevelSegment;
             typedef TIntrusivePtr<TLevelSegment> TLevelSegmentPtr;
             typedef typename TLevelSegment::TLevelSstPtr TLevelSstPtr;
-            typedef ::NKikimr::TSortedLevel<TKey, TMemRec> TSortedLevel;
-            typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec> TOrderedLevelSegments;
+            typedef ::NKikimr::TSortedLevel<TKey, TMemRec, TSstIndex> TSortedLevel;
+            typedef ::NKikimr::TOrderedLevelSegments<TKey, TMemRec, TSstIndex> TOrderedLevelSegments;
             typedef TIntrusivePtr<TOrderedLevelSegments> TOrderedLevelSegmentsPtr;
 
             TStrategyPromoteSsts(

@@ -11,17 +11,18 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TEvBulkSstEssenceLoaded
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     struct TEvBulkSstEssenceLoaded
-        : public TEventLocal<TEvBulkSstEssenceLoaded, TEvBlobStorage::EvBulkSstEssenceLoaded>
+        : public TEventLocal<TEvBulkSstEssenceLoaded<TSstIndex>, TEvBlobStorage::EvBulkSstEssenceLoaded>
     {
-        TAddBulkSstEssence Essence;
+        TAddBulkSstEssence<TSstIndex> Essence;
         ui64 RecoveryLogRecLsn = 0;
 
         TEvBulkSstEssenceLoaded() = default;
         TEvBulkSstEssenceLoaded(ui64 lsn)
             : RecoveryLogRecLsn(lsn)
         {}
-        TEvBulkSstEssenceLoaded(TAddBulkSstEssence &&essence, ui64 lsn)
+        TEvBulkSstEssenceLoaded(TAddBulkSstEssence<TSstIndex> &&essence, ui64 lsn)
             : Essence(std::move(essence))
             , RecoveryLogRecLsn(lsn)
         {}
@@ -31,6 +32,7 @@ namespace NKikimr {
     // CreateBulkSstLoaderActor
     // Load SSTables according to TAddBulkSstRecoveryLogRec record
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor *CreateBulkSstLoaderActor(
             const TVDiskContextPtr &vctx,
             const TPDiskCtxPtr &pdiskCtx,

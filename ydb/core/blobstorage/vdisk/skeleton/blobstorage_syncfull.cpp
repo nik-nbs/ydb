@@ -6,6 +6,7 @@
 #include <ydb/core/blobstorage/vdisk/synclog/blobstorage_synclog_private_events.h>
 #include <ydb/core/blobstorage/vdisk/synclog/phantom_flag_storage/phantom_flag_storage_snapshot.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/hull_ds_all_snap.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 
 #include <optional>
 
@@ -38,6 +39,7 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // THullSyncFullBase
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     class THullSyncFullBase {
     protected:
         enum class ERunStagesResult : ui8 {
@@ -50,7 +52,7 @@ namespace NKikimr {
         TIntrusivePtr<TVDiskConfig> Config;
         TIntrusivePtr<THullCtx> HullCtx;
         const TActorId ParentId;
-        std::optional<THullDsSnap> FullSnap;
+        std::optional<THullDsSnap<TSstIndex>> FullSnap;
 
         const TSyncState SyncState;
         const TVDiskID SelfVDiskId;
@@ -107,9 +109,9 @@ namespace NKikimr {
         static const ui32 YieldedFlag = 0x4;
         static const ui32 WaitFlag = 0x8;
 
-        template <class TKey, class TMemRec, class TFilter>
+        template <class TKey, class TMemRec, class TDbIndex, class TFilter>
         ui32 Process(
-                ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>& snapshot,
+                ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TDbIndex>& snapshot,
                 TKey& key,
                 const TFilter& filter,
                 TString* data) {
@@ -119,7 +121,7 @@ namespace NKikimr {
                 data->reserve(Config->MaxResponseSize);
             }
 
-            using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>;
+            using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TDbIndex>;
             using TIndexForwardIterator = typename TLevelIndexSnapshot::TIndexForwardIterator;
             TIndexForwardIterator it(HullCtx, &snapshot);
             it.Seek(key);
@@ -244,7 +246,7 @@ namespace NKikimr {
                 const TIntrusivePtr<TVDiskConfig> &config,
                 const TIntrusivePtr<THullCtx> &hullCtx,
                 const TActorId &parentId,
-                THullDsSnap &&fullSnap,
+                THullDsSnap<TSstIndex> &&fullSnap,
                 const TSyncState& syncState,
                 const TVDiskID& selfVDiskId,
                 const std::shared_ptr<NMonGroup::TVDiskIFaceGroup>& ifaceMonGroup,
@@ -278,8 +280,38 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // THullSyncFullActorLegacyProtocol
     ////////////////////////////////////////////////////////////////////////////
-    class THullSyncFullActorLegacyProtocol : public THullSyncFullBase,
-            public TActorBootstrapped<THullSyncFullActorLegacyProtocol> {
+    template <class TSstIndex>
+    class THullSyncFullActorLegacyProtocol : public THullSyncFullBase<TSstIndex>,
+            public TActorBootstrapped<THullSyncFullActorLegacyProtocol<TSstIndex>> {
+        using TThis = THullSyncFullActorLegacyProtocol<TSstIndex>;
+        using TBase = THullSyncFullBase<TSstIndex>;
+        using TActor = TActorBootstrapped<TThis>;
+        using typename TBase::ERunStagesResult;
+        using TBase::Config;
+        using TBase::HullCtx;
+        using TBase::ParentId;
+        using TBase::FullSnap;
+        using TBase::SyncState;
+        using TBase::SelfVDiskId;
+        using TBase::IFaceMonGroup;
+        using TBase::FullSyncGroup;
+        using TBase::CurrentEvent;
+        using TBase::Result;
+        using TBase::EmptyFlag;
+        using TBase::MsgFullFlag;
+        using TBase::YieldedFlag;
+        using TBase::WaitFlag;
+        using TBase::RunStages;
+        using TBase::MaxProcessingTime;
+        using TBase::Stage;
+        using TBase::KeyLogoBlob;
+        using TBase::KeyBlock;
+        using TBase::KeyBarrier;
+        using TActor::Become;
+        using TActor::Send;
+        using TActor::Schedule;
+        using TActor::SelfId;
+        using TActor::PassAway;
 
     public:
         void Bootstrap() {
@@ -333,7 +365,7 @@ namespace NKikimr {
                 const TIntrusivePtr<TVDiskConfig> &config,
                 const TIntrusivePtr<THullCtx> &hullCtx,
                 const TActorId &parentId,
-                THullDsSnap &&fullSnap,
+                THullDsSnap<TSstIndex> &&fullSnap,
                 const TSyncState& syncState,
                 const TVDiskID& selfVDiskId,
                 const std::shared_ptr<NMonGroup::TVDiskIFaceGroup>& ifaceMonGroup,
@@ -343,18 +375,47 @@ namespace NKikimr {
                 const TKeyBlock &keyBlock,
                 const TKeyBarrier &keyBarrier,
                 NKikimrBlobStorage::ESyncFullStage stage)
-            : THullSyncFullBase(config, hullCtx, parentId, std::forward<THullDsSnap>(fullSnap),
+            : TBase(config, hullCtx, parentId, std::forward<THullDsSnap<TSstIndex>>(fullSnap),
                     syncState, selfVDiskId, ifaceMonGroup, fullSyncGroup, ev,
                     keyLogoBlob, keyBlock, keyBarrier, stage)
-            , TActorBootstrapped<THullSyncFullActorLegacyProtocol>()
+            , TActorBootstrapped<TThis>()
         {}
     };
 
     ////////////////////////////////////////////////////////////////////////////
     // THullSyncFullActorUnorderedDataProtocol
     ////////////////////////////////////////////////////////////////////////////
-    class THullSyncFullActorUnorderedDataProtocol : public THullSyncFullBase,
-            public TActorBootstrapped<THullSyncFullActorUnorderedDataProtocol> {
+    template <class TSstIndex>
+    class THullSyncFullActorUnorderedDataProtocol : public THullSyncFullBase<TSstIndex>,
+            public TActorBootstrapped<THullSyncFullActorUnorderedDataProtocol<TSstIndex>> {
+        using TThis = THullSyncFullActorUnorderedDataProtocol<TSstIndex>;
+        using TBase = THullSyncFullBase<TSstIndex>;
+        using TActor = TActorBootstrapped<TThis>;
+        using typename TBase::ERunStagesResult;
+        using TBase::Config;
+        using TBase::HullCtx;
+        using TBase::ParentId;
+        using TBase::FullSnap;
+        using TBase::SyncState;
+        using TBase::SelfVDiskId;
+        using TBase::IFaceMonGroup;
+        using TBase::FullSyncGroup;
+        using TBase::CurrentEvent;
+        using TBase::Result;
+        using TBase::EmptyFlag;
+        using TBase::MsgFullFlag;
+        using TBase::YieldedFlag;
+        using TBase::WaitFlag;
+        using TBase::RunStages;
+        using TBase::MaxProcessingTime;
+        using TBase::Stage;
+        using TBase::KeyLogoBlob;
+        using TBase::KeyBlock;
+        using TBase::KeyBarrier;
+        using TActor::Become;
+        using TActor::Send;
+        using TActor::Schedule;
+        using TActor::SelfId;
         static constexpr TDuration IdleTimeout = TDuration::Minutes(10);
 
     public:
@@ -373,13 +434,13 @@ namespace NKikimr {
                 const TIntrusivePtr<THullCtx>& hullCtx,
                 const TActorId& parentId,
                 const TActorId& syncLogActorId,
-                THullDsSnap&& fullSnap,
+                THullDsSnap<TSstIndex>&& fullSnap,
                 const TSyncState& syncState,
                 const TVDiskID& selfVDiskId,
                 const std::shared_ptr<NMonGroup::TVDiskIFaceGroup>& ifaceMonGroup,
                 const std::shared_ptr<NMonGroup::TFullSyncGroup>& fullSyncGroup,
                 const TEvBlobStorage::TEvVSyncFull::TPtr& ev)
-            : THullSyncFullBase(config, hullCtx, parentId, std::forward<THullDsSnap>(fullSnap),
+            : TBase(config, hullCtx, parentId, std::forward<THullDsSnap<TSstIndex>>(fullSnap),
                     syncState, selfVDiskId, ifaceMonGroup, fullSyncGroup, ev, TKeyLogoBlob::First(),
                     TKeyBlock::First(), TKeyBarrier::First(), NKikimrBlobStorage::LogoBlobs)
             , TActorBootstrapped<THullSyncFullActorUnorderedDataProtocol>()
@@ -494,7 +555,7 @@ namespace NKikimr {
         void PassAway() override {
             Send(ParentId, NActors::NewEvent<TEvents::TEvGone>());
             ++FullSyncGroup->UnorderedDataProtocolActorsTerminated();
-            TActorBootstrapped::PassAway();
+            TActor::PassAway();
         }
 
         void Handle(NSyncLog::TEvPhantomFlagStorageGetSnapshotResult::TPtr& ev) {
@@ -529,11 +590,12 @@ namespace NKikimr {
         bool StreamFinished = false;
     };
 
+    template <class TSstIndex>
     IActor *CreateHullSyncFullActorLegacyProtocol(
             const TIntrusivePtr<TVDiskConfig> &config,
             const TIntrusivePtr<THullCtx> &hullCtx,
             const TActorId &parentId,
-            THullDsSnap &&fullSnap,
+            THullDsSnap<TSstIndex> &&fullSnap,
             const TSyncState& syncState,
             const TVDiskID& selfVDiskId,
             const std::shared_ptr<NMonGroup::TVDiskIFaceGroup>& ifaceMonGroup,
@@ -543,25 +605,39 @@ namespace NKikimr {
             const TKeyBlock &keyBlock,
             const TKeyBarrier &keyBarrier,
             NKikimrBlobStorage::ESyncFullStage stage) {
-        return new THullSyncFullActorLegacyProtocol(config, hullCtx, parentId,
+        return new THullSyncFullActorLegacyProtocol<TSstIndex>(config, hullCtx, parentId,
                 std::move(fullSnap), syncState, selfVDiskId, ifaceMonGroup,
                 fullSyncGroup, ev, keyLogoBlob, keyBlock, keyBarrier, stage);
     }
 
+    template <class TSstIndex>
     IActor* CreateHullSyncFullActorUnorderedDataProtocol(
             const TIntrusivePtr<TVDiskConfig> &config,
             const TIntrusivePtr<THullCtx> &hullCtx,
             const TActorId &parentId,
             const TActorId& syncLogActorId,
-            THullDsSnap &&fullSnap,
+            THullDsSnap<TSstIndex> &&fullSnap,
             const TSyncState& syncState,
             const TVDiskID& selfVDiskId,
             const std::shared_ptr<NMonGroup::TVDiskIFaceGroup>& ifaceMonGroup,
             const std::shared_ptr<NMonGroup::TFullSyncGroup>& fullSyncGroup,
             const TEvBlobStorage::TEvVSyncFull::TPtr& ev) {
-        return new THullSyncFullActorUnorderedDataProtocol(config, hullCtx, parentId,
+        return new THullSyncFullActorUnorderedDataProtocol<TSstIndex>(config, hullCtx, parentId,
                 syncLogActorId, std::move(fullSnap), syncState, selfVDiskId, ifaceMonGroup,
                 fullSyncGroup, ev);
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor *CreateHullSyncFullActorLegacyProtocol<TSstIndex>(const TIntrusivePtr<TVDiskConfig>&, \
+        const TIntrusivePtr<THullCtx>&, const TActorId&, THullDsSnap<TSstIndex>&&, const TSyncState&, \
+        const TVDiskID&, const std::shared_ptr<NMonGroup::TVDiskIFaceGroup>&, \
+        const std::shared_ptr<NMonGroup::TFullSyncGroup>&, const TEvBlobStorage::TEvVSyncFull::TPtr&, \
+        const TKeyLogoBlob&, const TKeyBlock&, const TKeyBarrier&, NKikimrBlobStorage::ESyncFullStage); \
+    template IActor* CreateHullSyncFullActorUnorderedDataProtocol<TSstIndex>(const TIntrusivePtr<TVDiskConfig>&, \
+        const TIntrusivePtr<THullCtx>&, const TActorId&, const TActorId&, THullDsSnap<TSstIndex>&&, \
+        const TSyncState&, const TVDiskID&, const std::shared_ptr<NMonGroup::TVDiskIFaceGroup>&, \
+        const std::shared_ptr<NMonGroup::TFullSyncGroup>&, const TEvBlobStorage::TEvVSyncFull::TPtr&);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

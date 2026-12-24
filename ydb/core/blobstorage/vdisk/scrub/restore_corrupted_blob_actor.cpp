@@ -1,11 +1,15 @@
 #include "restore_corrupted_blob_actor.h"
 #include <ydb/core/blobstorage/vdisk/hulldb/base/hullds_heap_it.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 
 #define YDB_LOG_THIS_FILE_COMPONENT BS_VDISK_SCRUB
 
 namespace NKikimr {
 
-    class TRestoreCorruptedBlobActor : public TActorBootstrapped<TRestoreCorruptedBlobActor> {
+    template <class TSstIndex>
+    class TRestoreCorruptedBlobActor : public TActorBootstrapped<TRestoreCorruptedBlobActor<TSstIndex>> {
+        using TThis = TRestoreCorruptedBlobActor;
+
         const TActorId SkeletonId;
         const TIntrusivePtr<TBlobStorageGroupInfo> Info;
         const TIntrusivePtr<TVDiskContext> VCtx;
@@ -21,7 +25,7 @@ namespace NKikimr {
         bool AllQueriesDone = false;
         ui32 ReadsPending = 0;
         ui32 WritesPending = 0;
-        std::optional<THullDsSnap> Snap;
+        std::optional<THullDsSnap<TSstIndex>> Snap;
 
         enum {
             EvIssueQuery = EventSpaceBegin(TEvents::ES_PRIVATE),
@@ -138,17 +142,17 @@ namespace NKikimr {
         void Bootstrap() {
             YDB_LOG_DEBUG(VDISKP(LogPrefix, "bootstrapping TRestoreCorruptedBlobActor"),
                 {"marker", "VDS09"},
-                {"selfId", SelfId()});
-            Send(SkeletonId, NActors::NewEvent<TEvTakeHullSnapshot>(false));
-            Become(&TThis::StateFunc, Deadline, NActors::NewEvent<TEvents::TEvWakeup>());
+                {"selfId", this->SelfId()});
+            this->Send(SkeletonId, NActors::NewEvent<TEvTakeHullSnapshot>(false));
+            this->Become(&TThis::StateFunc, Deadline, NActors::NewEvent<TEvents::TEvWakeup>());
         }
 
-        void Handle(TEvTakeHullSnapshotResult::TPtr ev) {
+        void Handle(typename TEvTakeHullSnapshotResult<TSstIndex>::TPtr ev) {
             Snap.emplace(std::move(ev->Get()->Snap));
             Snap->BlocksSnap.Destroy();
             Snap->BarriersSnap.Destroy();
-            using TLevelIndexSnapshot = NKikimr::TLevelIndexSnapshot<TKeyLogoBlob, TMemRecLogoBlob>;
-            TLevelIndexSnapshot::TForwardIterator iter(Snap->HullCtx, &Snap->LogoBlobsSnap);
+            using TLevelIndexSnapshot = NKikimr::TLevelIndexSnapshot<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
+            typename TLevelIndexSnapshot::TForwardIterator iter(Snap->HullCtx, &Snap->LogoBlobsSnap);
             TDataExtractorMerger merger{ReadQ, Info->Type};
             for (auto& item : Items) {
                 merger.Begin(&item);
@@ -171,14 +175,14 @@ namespace NKikimr {
                 for (auto& cmd : ReadQ) {
                     YDB_LOG_DEBUG(VDISKP(LogPrefix, "sending read to PDisk"),
                         {"marker", "VDS18"},
-                        {"selfId", SelfId()},
+                        {"selfId", this->SelfId()},
                         {"location", cmd.Location},
                         {"blobId", cmd.Item->BlobId},
                         {"parts", cmd.Parts});
                     auto msg = NActors::MakeEventUnique<NPDisk::TEvChunkRead>(PDiskCtx->Dsk->Owner, PDiskCtx->Dsk->OwnerRound,
                         cmd.Location.ChunkIdx, cmd.Location.Offset, cmd.Location.Size, NPriRead::HullLow, &cmd);
                     msg->BlobId = cmd.HugeBlobId;
-                    Send(PDiskCtx->PDiskId, msg.release());
+                    this->Send(PDiskCtx->PDiskId, msg.release());
                     ++ReadsPending;
                 }
             }
@@ -206,7 +210,7 @@ namespace NKikimr {
             } else {
                 YDB_LOG_WARN(VDISKP(LogPrefix, "failed to read data from PDisk"),
                     {"marker", "VDS26"},
-                    {"selfId", SelfId()},
+                    {"selfId", this->SelfId()},
                     {"location", cmd->Location},
                     {"blobId", cmd->Item->BlobId},
                     {"parts", cmd->Parts},
@@ -222,7 +226,7 @@ namespace NKikimr {
         void IssueQuery() {
             YDB_LOG_DEBUG(VDISKP(LogPrefix, "IssueQuery"),
                 {"marker", "VDS00"},
-                {"selfId", SelfId()});
+                {"selfId", this->SelfId()});
 
             std::unique_ptr<TEvRecoverBlob> ev;
             for (size_t i = 0; i < Items.size(); ++i) {
@@ -235,14 +239,14 @@ namespace NKikimr {
                     ev->Items.emplace_back(item.BlobId, TStackVec<TRope, 8>(item.Parts), item.PartsMask, item.Needed, TDiskPart(), i);
                     YDB_LOG_DEBUG(VDISKP(LogPrefix, "IssueQuery item"),
                         {"marker", "VDS17"},
-                        {"selfId", SelfId()},
+                        {"selfId", this->SelfId()},
                         {"blobId", item.BlobId},
                         {"partsMask", item.PartsMask},
                         {"needed", item.Needed});
                 }
             }
             if (ev) {
-                Send(SkeletonId, ev.release());
+                this->Send(SkeletonId, ev.release());
             } else {
                 AllQueriesDone = true;
                 TryToComplete();
@@ -258,7 +262,7 @@ namespace NKikimr {
         void Handle(TEvRecoverBlobResult::TPtr ev) {
             YDB_LOG_DEBUG(VDISKP(LogPrefix, "Handle(TEvRecoverBlobResult)"),
                 {"marker", "VDS24"},
-                {"selfId", SelfId()});
+                {"selfId", this->SelfId()});
 
             for (auto& item : ev->Get()->Items) {
                 auto& myItem = Items[item.Cookie];
@@ -275,14 +279,14 @@ namespace NKikimr {
                 }
                 YDB_LOG_DEBUG(VDISKP(LogPrefix, "Handle(TEvRecoverBlobResult) item"),
                     {"marker", "VDS43"},
-                    {"selfId", SelfId()},
+                    {"selfId", this->SelfId()},
                     {"blobId", item.BlobId},
                     {"status", item.Status},
                     {"partsMask", item.PartsMask});
             }
             for (const auto& item : Items) {
                 if (item.Status == NKikimrProto::UNKNOWN) {
-                    return Schedule(TDuration::Seconds(5), NActors::NewEvent<TEvIssueQuery>());
+                    return this->Schedule(TDuration::Seconds(5), NActors::NewEvent<TEvIssueQuery>());
                 }
             }
             IssueQuery();
@@ -298,7 +302,7 @@ namespace NKikimr {
                 auto ev = std::make_unique<TEvBlobStorage::TEvVPut>(blobId, buffer, vdiskId, true, &index, Deadline,
                     NKikimrBlobStorage::EPutHandleClass::AsyncBlob, VCfg->BlobHeaderMode == EBlobHeaderMode::XXH3_64BIT_HEADER, TWriteSource::RestoredCorruptedBlob);
                 ev->RewriteBlob = true;
-                Send(SkeletonId, ev.release());
+                this->Send(SkeletonId, ev.release());
                 ++WritesPending;
             }
         }
@@ -306,7 +310,7 @@ namespace NKikimr {
         void Handle(TEvBlobStorage::TEvVPutResult::TPtr ev) {
             YDB_LOG_DEBUG(VDISKP(LogPrefix, "received TEvVPutResult"),
                 {"marker", "VDS37"},
-                {"selfId", SelfId()},
+                {"selfId", this->SelfId()},
                 {"msg", ev->Get()->ToString()});
             Y_VERIFY_S(WritesPending, VCtx->VDiskLogPrefix);
             --WritesPending;
@@ -319,7 +323,7 @@ namespace NKikimr {
                 case NKikimrProto::VDISK_ERROR_STATE:
                     YDB_LOG_ERROR(VDISKP(LogPrefix, "failed to restore blob"),
                         {"marker", "VDS10"},
-                        {"selfId", SelfId()},
+                        {"selfId", this->SelfId()},
                         {"msg", ev->Get()->ToString()});
                     if (item.Status == NKikimrProto::OK) {
                         item.Status = NKikimrProto::ERROR;
@@ -342,7 +346,7 @@ namespace NKikimr {
         void PassAway() override {
             YDB_LOG_DEBUG(VDISKP(LogPrefix, "TRestoreCorruptedBlobActor terminating"),
                 {"marker", "VDS15"},
-                {"selfId", SelfId()});
+                {"selfId", this->SelfId()});
             ReduceStatus(NKikimrProto::ERROR);
 
             if (ReportNonrestoredParts) {
@@ -353,12 +357,12 @@ namespace NKikimr {
                     }
                 }
                 if (!nonrestoredItems.empty()) {
-                    Send(SkeletonId, NActors::NewEvent<TEvNonrestoredCorruptedBlobNotify>(std::move(nonrestoredItems)));
+                    this->Send(SkeletonId, NActors::NewEvent<TEvNonrestoredCorruptedBlobNotify>(std::move(nonrestoredItems)));
                 }
             }
 
-            Send(Sender, NActors::NewEvent<TEvRestoreCorruptedBlobResult>(std::move(Items)), 0, Cookie);
-            TActorBootstrapped::PassAway();
+            this->Send(Sender, NActors::NewEvent<TEvRestoreCorruptedBlobResult>(std::move(Items)), 0, Cookie);
+            TActorBootstrapped<TRestoreCorruptedBlobActor>::PassAway();
         }
 
         void HandleWakeup() {
@@ -373,7 +377,7 @@ namespace NKikimr {
         }
 
         STRICT_STFUNC(StateFunc,
-            hFunc(TEvTakeHullSnapshotResult, Handle);
+            hTemplFunc(TEvTakeHullSnapshotResult<TSstIndex>, Handle);
             hFunc(NPDisk::TEvChunkReadResult, Handle);
             hFunc(TEvRecoverBlobResult, Handle);
             cFunc(EvIssueQuery, IssueQuery);
@@ -383,11 +387,19 @@ namespace NKikimr {
         )
     };
 
+    template <class TSstIndex>
     IActor *CreateRestoreCorruptedBlobActor(TActorId skeletonId, TEvRestoreCorruptedBlob::TPtr& ev,
             TIntrusivePtr<TBlobStorageGroupInfo> info, TIntrusivePtr<TVDiskContext> vctx,
             TPDiskCtxPtr pdiskCtx, TIntrusivePtr<TVDiskConfig> vcfg) {
-        return new TRestoreCorruptedBlobActor(skeletonId, ev, std::move(info), std::move(vctx), std::move(pdiskCtx),
+        return new TRestoreCorruptedBlobActor<TSstIndex>(skeletonId, ev, std::move(info), std::move(vctx), std::move(pdiskCtx),
             std::move(vcfg));
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor *CreateRestoreCorruptedBlobActor<TSstIndex>(TActorId skeletonId, TEvRestoreCorruptedBlob::TPtr& ev, \
+        TIntrusivePtr<TBlobStorageGroupInfo> info, TIntrusivePtr<TVDiskContext> vctx, TPDiskCtxPtr pdiskCtx, \
+        TIntrusivePtr<TVDiskConfig> vcfg);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

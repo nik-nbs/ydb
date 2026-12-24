@@ -737,6 +737,8 @@ struct TEvBlobStorage {
         EvYieldReplToken,
         EvStartIndexMerger,
         EvFindAnubisCandidates,
+        EvCollectPhantomFlagThresholds,
+        EvCollectPhantomFlagThresholdsResult,
 
         EvEnd
     };

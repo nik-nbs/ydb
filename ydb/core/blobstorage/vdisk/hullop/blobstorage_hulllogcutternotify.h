@@ -2,6 +2,8 @@
 
 #include "defs.h"
 
+#include <ydb/core/blobstorage/vdisk/hulldb/hull_ds_all.h>
+
 namespace NKikimr {
 
     ////////////////////////////////////////////////////////////////////////////
@@ -10,11 +12,11 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     class TVDiskContext;
     using TVDiskContextPtr = TIntrusivePtr<TVDiskContext>;
-    struct THullDs;
 
+    template <class TSstIndex>
     IActor* CreateHullLogCutterNotifier(
             const TVDiskContextPtr &vctx,
             const TActorId &logCutterId,
-            TIntrusivePtr<THullDs> hullDs);
+            TIntrusivePtr<THullDs<TSstIndex>> hullDs);
 
 } // NKikimr

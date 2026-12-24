@@ -6,8 +6,9 @@
 #include <ydb/core/blobstorage/base/blobstorage_syncstate.h>
 #include <ydb/core/blobstorage/vdisk/common/vdisk_pdiskctx.h>
 #include <ydb/core/blobstorage/vdisk/common/vdisk_lsnmngr.h>
-#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_it.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/base/hullbase_logoblob.h>
+
 
 namespace NKikimr {
     namespace NSyncLog {
@@ -61,14 +62,23 @@ namespace NKikimr {
         struct TEvSyncLogPutSst :
             public TEventLocal<TEvSyncLogPutSst, TEvBlobStorage::EvSyncLogPutSst>
         {
-            using TLevelSegment = NKikimr::TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>;
-            using TLevelSegmentPtr = TIntrusivePtr<TLevelSegment>;
+            using TRec = TIndexRecord<TKeyLogoBlob, TMemRecLogoBlob>;
 
-            TEvSyncLogPutSst(TLevelSegmentPtr levelSegment)
-                : LevelSegment(std::move(levelSegment))
-            {}
+            template <class TSstIndex>
+            explicit TEvSyncLogPutSst(const TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>& sst)
+                : FirstLsn(sst.Info.FirstLsn)
+                , LastLsn(sst.Info.LastLsn)
+            {
+                Records.reserve(sst.Elements());
+                typename TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>::TMemIterator it(&sst);
+                for (it.SeekToFirst(); it.Valid(); it.Next()) {
+                    Records.emplace_back(it.GetCurKey(), it.GetMemRec());
+                }
+            }
 
-            TLevelSegmentPtr LevelSegment;
+            const ui64 FirstLsn;
+            const ui64 LastLsn;
+            std::vector<TRec> Records;
         };
 
         ////////////////////////////////////////////////////////////////////////////

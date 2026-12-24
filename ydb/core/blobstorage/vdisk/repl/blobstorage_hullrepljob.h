@@ -10,8 +10,10 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // CreateReplJobActor
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor *CreateReplJobActor(
             std::shared_ptr<TReplCtx> replCtx,
+            TIntrusivePtr<THullDs<TSstIndex>> hullDs,
             const TActorId &parentId,
             const TLogoBlobID &startKey,
             TQueueActorMapPtr queueActorMapPtr,

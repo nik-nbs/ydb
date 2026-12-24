@@ -1,18 +1,20 @@
 #include "localrecovery_readbulksst.h"
 #include <ydb/core/blobstorage/vdisk/hullop/blobstorage_hullload.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 
 namespace NKikimr {
 
     ////////////////////////////////////////////////////////////////////////////
     // TOneDbBulkSstLoader
     ////////////////////////////////////////////////////////////////////////////
-    template <class TLevelSegment>
-    class TOneDbBulkSstLoader : public TActorBootstrapped<TOneDbBulkSstLoader<TLevelSegment>> {
-        using TThis = TOneDbBulkSstLoader<TLevelSegment>;
-        using TAddition = TAddBulkSstEssence::TSstAndRecsNum<TLevelSegment>;
+    template <class TSstIndex, class TLevelSegment>
+    class TOneDbBulkSstLoader : public TActorBootstrapped<TOneDbBulkSstLoader<TSstIndex, TLevelSegment>> {
+        using TThis = TOneDbBulkSstLoader<TSstIndex, TLevelSegment>;
+        using TAddition = typename TAddBulkSstEssence<TSstIndex>::template TSstAndRecsNum<TLevelSegment>;
+        using TEvBulkSstEssenceLoaded = ::NKikimr::TEvBulkSstEssenceLoaded<TSstIndex>;
         using THullSegLoaded = ::NKikimr::THullSegLoaded<TLevelSegment>;
         using TLevelSegmentLoader = ::NKikimr::TLevelSegmentLoader<typename TLevelSegment::TKeyType,
-                    typename TLevelSegment::TMemRecType>;
+                    typename TLevelSegment::TMemRecType, typename TLevelSegment::TIndex>;
 
         const TVDiskContextPtr VCtx;
         const TPDiskCtxPtr PDiskCtx;
@@ -102,7 +104,11 @@ namespace NKikimr {
     // Load SSTables from the corresponding recovery log record into memory
     // before applying them to THull
     ////////////////////////////////////////////////////////////////////////////
-    class TBulkSstLoader : public TActorBootstrapped<TBulkSstLoader> {
+    template <class TSstIndex>
+    class TBulkSstLoader : public TActorBootstrapped<TBulkSstLoader<TSstIndex>> {
+        using TThis = TBulkSstLoader<TSstIndex>;
+        using TEvBulkSstEssenceLoaded = ::NKikimr::TEvBulkSstEssenceLoaded<TSstIndex>;
+
         const TVDiskContextPtr VCtx;
         const TPDiskCtxPtr PDiskCtx;
         // Recovery Log Record
@@ -114,7 +120,7 @@ namespace NKikimr {
         // Number of databases/actors run
         ui32 RunActors = 0;
         // Result
-        TAddBulkSstEssence Essence;
+        TAddBulkSstEssence<TSstIndex> Essence;
         // Active Actors to kill on PoisonPill
         TActiveActors ActiveActors;
         // Load or not specific database Sst
@@ -122,13 +128,13 @@ namespace NKikimr {
         const bool LoadBlocks;
         const bool LoadBarriers;
 
-        friend class TActorBootstrapped<TBulkSstLoader>;
+        friend class TActorBootstrapped<TThis>;
 
         void Bootstrap(const TActorContext &ctx) {
             // Mark PDisk operations with this string
             const TString origin = "BulkSstLoader";
             if (Proto.LogoBlobsAdditionsSize() && LoadLogoBlobs) {
-                using TLoader = TOneDbBulkSstLoader<TLogoBlobsSst>;
+                using TLoader = TOneDbBulkSstLoader<TSstIndex, TLogoBlobsSst<TSstIndex>>;
                 auto actor = std::make_unique<TLoader>(VCtx, PDiskCtx, *Proto.MutableLogoBlobsAdditions(),
                         ctx.SelfID, RecoveryLogRecLsn, origin);
                 auto aid = ctx.Register(actor.release());
@@ -136,7 +142,7 @@ namespace NKikimr {
                 ++RunActors;
             }
             if (Proto.BlocksAdditionsSize() && LoadBlocks) {
-                using TLoader = TOneDbBulkSstLoader<TBlocksSst>;
+                using TLoader = TOneDbBulkSstLoader<TSstIndex, TBlocksSst>;
                 auto actor = std::make_unique<TLoader>(VCtx, PDiskCtx, *Proto.MutableBlocksAdditions(),
                         ctx.SelfID, RecoveryLogRecLsn, origin);
                 auto aid = ctx.Register(actor.release());
@@ -144,7 +150,7 @@ namespace NKikimr {
                 ++RunActors;
             }
             if (Proto.BarriersAdditionsSize() && LoadBarriers) {
-                using TLoader = TOneDbBulkSstLoader<TBarriersSst>;
+                using TLoader = TOneDbBulkSstLoader<TSstIndex, TBarriersSst>;
                 auto actor = std::make_unique<TLoader>(VCtx, PDiskCtx, *Proto.MutableBarriersAdditions(),
                         ctx.SelfID, RecoveryLogRecLsn, origin);
                 auto aid = ctx.Register(actor.release());
@@ -155,7 +161,7 @@ namespace NKikimr {
             TThis::Become(&TThis::StateFunc);
         }
 
-        void Handle(TEvBulkSstEssenceLoaded::TPtr &ev, const TActorContext &ctx) {
+        void Handle(typename TEvBulkSstEssenceLoaded::TPtr &ev, const TActorContext &ctx) {
             ActiveActors.Erase(ev->Sender);
             Y_VERIFY_S(RecoveryLogRecLsn == ev->Get()->RecoveryLogRecLsn, VCtx->VDiskLogPrefix);
             Essence.DestructiveMerge(std::move(ev->Get()->Essence));
@@ -177,7 +183,7 @@ namespace NKikimr {
         }
 
         STRICT_STFUNC(StateFunc,
-            HFunc(TEvBulkSstEssenceLoaded, Handle)
+            HTemplFunc(TEvBulkSstEssenceLoaded, Handle)
             HFunc(TEvents::TEvPoisonPill, HandlePoison)
         )
 
@@ -210,6 +216,7 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // CreateBulkSstLoaderActor
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor *CreateBulkSstLoaderActor(
             const TVDiskContextPtr &vctx,
             const TPDiskCtxPtr &pdiskCtx,
@@ -219,7 +226,13 @@ namespace NKikimr {
             bool loadLogoBlobs,
             bool loadBlocks,
             bool loadBarriers) {
-        return new TBulkSstLoader(vctx, pdiskCtx, proto, recipient,
+        return new TBulkSstLoader<TSstIndex>(vctx, pdiskCtx, proto, recipient,
                 recoveryLogRecLsn, loadLogoBlobs, loadBlocks, loadBarriers);
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor *CreateBulkSstLoaderActor<TSstIndex>(const TVDiskContextPtr&, const TPDiskCtxPtr&, \
+        const NKikimrVDiskData::TAddBulkSstRecoveryLogRec&, const TActorId&, const ui64, bool, bool, bool);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 } // NKikimr

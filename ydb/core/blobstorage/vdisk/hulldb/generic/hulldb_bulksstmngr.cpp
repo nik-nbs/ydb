@@ -5,11 +5,12 @@
 namespace NKikimr {
 
     namespace NLoaderActor {
-        using TLevelSegment = NKikimr::TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>;
-        using TLevelSegmentPtr = TIntrusivePtr<TLevelSegment>;
-        using THullSegLoaded = NKikimr::THullSegLoaded<TLevelSegment>;
+        template <class TSstIndex>
+        class TLoaderActor : public TActorBootstrapped<TLoaderActor<TSstIndex>> {
+            using TLevelSegment = NKikimr::TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
+            using TLevelSegmentPtr = TIntrusivePtr<TLevelSegment>;
+            using THullSegLoaded = NKikimr::THullSegLoaded<TLevelSegment>;
 
-        class TLoaderActor : public TActorBootstrapped<TLoaderActor> {
             struct TBulkSegmentLoadQueueItem {
                 TLevelSegmentPtr Segment;
                 ui64             FirstLsn;
@@ -52,13 +53,13 @@ namespace NKikimr {
 
             void Bootstrap(const TActorContext& ctx) {
                 IssueLoadRequestsOrFinish(ctx);
-                Become(&TLoaderActor::StateFunc);
+                this->Become(&TLoaderActor::StateFunc);
             }
 
             void IssueLoadRequestsOrFinish(const TActorContext& ctx) {
                 while (!BulkSegmentLoadQueue.empty() && BulkSegmentLoadInFlight.size() < 3) {
                     TBulkSegmentLoadQueueItem& item = BulkSegmentLoadQueue.front();
-                    auto loader = std::make_unique<TLevelSegmentLoader<TKeyLogoBlob, TMemRecLogoBlob>>(VCtx,
+                    auto loader = std::make_unique<TLevelSegmentLoader<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>>(VCtx,
                             PDiskCtx, item.Segment.Get(), ctx.SelfID, "BulkSegsLoader");
                     TActorId loaderId = ctx.Register(loader.release());
                     ActiveActors.Insert(loaderId, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
@@ -95,18 +96,18 @@ namespace NKikimr {
             }
 
             void Finish(const TActorContext& ctx) {
-                ctx.Send(LocalRecoveryActorId, NActors::NewEvent<TEvBulkSstsLoaded>(std::move(Segments)));
-                Die(ctx);
+                ctx.Send(LocalRecoveryActorId, NActors::NewEvent<TEvBulkSstsLoaded<TSstIndex>>(std::move(Segments)));
+                this->Die(ctx);
             }
 
             void HandlePoison(TEvents::TEvPoisonPill::TPtr &ev, const TActorContext &ctx) {
                 Y_UNUSED(ev);
                 ActiveActors.KillAndClear(ctx);
-                Die(ctx);
+                this->Die(ctx);
             }
 
             STRICT_STFUNC(StateFunc,
-                HFunc(THullSegLoaded, Handle)
+                HTemplFunc(THullSegLoaded, Handle)
                 HFunc(TEvents::TEvPoisonPill, HandlePoison)
             )
         };
@@ -144,11 +145,12 @@ namespace NKikimr {
         BulkFormedSsts.emplace(it, firstLsn, lastLsn, entryPoint);
     }
 
+    template <class TSstIndex>
     IActor *TBulkFormedSstInfoSet::CreateLoaderActor(TVDiskContextPtr vctx,
             TPDiskCtxPtr pdiskCtx,
             ui64 syncLogMaxLsnStored,
             const TActorId& localRecoveryActorId) {
-        auto loader = std::make_unique<NLoaderActor::TLoaderActor>(std::move(vctx), std::move(pdiskCtx),
+        auto loader = std::make_unique<NLoaderActor::TLoaderActor<TSstIndex>>(std::move(vctx), std::move(pdiskCtx),
                 localRecoveryActorId);
 
         for (const TBulkFormedSstInfo& seg : BulkFormedSsts) {
@@ -166,6 +168,9 @@ namespace NKikimr {
 
         return loader.release();
     }
+
+    template IActor *TBulkFormedSstInfoSet::CreateLoaderActor<TSplitLogoBlobSstIndex>(TVDiskContextPtr,
+        TPDiskCtxPtr, ui64, const TActorId&);
 
     void TBulkFormedSstInfoSet::SerializeToProto(NKikimrVDiskData::TBulkFormedSstInfoSet &pb) const {
         for (const auto &x : BulkFormedSsts) {

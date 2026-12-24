@@ -8,12 +8,15 @@
 
 namespace NKikimr {
 
-    class TLevelIndexStreamActor : public TActorBootstrapped<TLevelIndexStreamActor> {
+    template <class TSstIndex>
+    class TLevelIndexStreamActor : public TActorBootstrapped<TLevelIndexStreamActor<TSstIndex>> {
+        using TThis = TLevelIndexStreamActor;
+        using TActor = TActorBootstrapped<TLevelIndexStreamActor<TSstIndex>>;
+        using TActor::Become;
+        using TActor::SelfId;
         static constexpr TDuration LifetimeAfterQuery = TDuration::Seconds(30);
         static constexpr size_t BlockSize = 4 << 20;
 
-        TIntrusivePtr<THullCtx> HullCtx;
-        std::optional<THullDsSnap> FullSnap;
         TActorId SkeletonId;
         const TString StreamId;
         TInstant Deadline;
@@ -267,16 +270,18 @@ namespace NKikimr {
         };
 
         TDumpProcessor Processor;
+        // records the snapshot given at construction into the processor
+        std::optional<THullDsSnap<TSstIndex>> FullSnap;
 
     public:
         static constexpr NKikimrServices::TActivity::EType ActorActivityType() {
             return NKikimrServices::TActivity::BS_MONSTREAM_ACTOR;
         }
 
-        TLevelIndexStreamActor(THullDsSnap&& fullSnap, TEvBlobStorage::TEvMonStreamQuery::TPtr& ev)
-            : FullSnap(std::move(fullSnap))
-            , StreamId(std::move(ev->Get()->StreamId))
+        TLevelIndexStreamActor(THullDsSnap<TSstIndex>&& fullSnap, TEvBlobStorage::TEvMonStreamQuery::TPtr& ev)
+            : StreamId(std::move(ev->Get()->StreamId))
             , Processor(ev->Get()->FullMemRec)
+            , FullSnap(std::move(fullSnap))
         {}
 
         void Bootstrap(const TActorId& parentId, const TActorContext& ctx) {
@@ -325,7 +330,7 @@ namespace NKikimr {
 
         void Die(const TActorContext& ctx) override {
             ctx.Send(SkeletonId, NActors::NewEvent<TEvBlobStorage::TEvMonStreamActorDeathNote>(std::move(StreamId)));
-            TActorBootstrapped<TLevelIndexStreamActor>::Die(ctx);
+            TActor::Die(ctx);
         }
     };
 

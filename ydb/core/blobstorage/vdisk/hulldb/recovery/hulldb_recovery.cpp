@@ -1,12 +1,13 @@
 #include "hulldb_recovery.h"
 #include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_it.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <google/protobuf/messagext.h>
 
 #define YDB_LOG_THIS_FILE_COMPONENT NKikimrServices::BS_HULLRECS
 
 namespace NKikimr {
 
-    const char *THullDbRecovery::OpMode2Str(EOpMode mode) {
+    const char *THullDbRecoveryBase::OpMode2Str(EOpMode mode) {
         switch (mode) {
             case RECOVERY:  return "RECOVERY";
             case NORMAL:    return "NORMAL";
@@ -14,13 +15,15 @@ namespace NKikimr {
         }
     }
 
-    THullDbRecovery::THullDbRecovery(TIntrusivePtr<THullCtx> hullCtx)
-        : HullDs(new THullDs(hullCtx))
+    template <class TSstIndex>
+    THullDbRecovery<TSstIndex>::THullDbRecovery(TIntrusivePtr<THullCtx> hullCtx)
+        : HullDs(new THullDs<TSstIndex>(hullCtx))
         , Filter(hullCtx->VCtx->Top, hullCtx->VCtx->ShortSelfVDisk)
     {}
 
     ///////////////// LOGOBLOBS /////////////////////////////////////////////
-    void THullDbRecovery::ReplayAddLogoBlobCmd(
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::ReplayAddLogoBlobCmd(
             const TActorContext &ctx,
             const TLogoBlobID &id,
             ui8 partId,
@@ -42,7 +45,8 @@ namespace NKikimr {
         }
     }
 
-    void THullDbRecovery::ReplayAddLogoBlobCmd(
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::ReplayAddLogoBlobCmd(
             const TActorContext &ctx,
             const TLogoBlobID &id,
             const TIngress &ingress,
@@ -55,7 +59,8 @@ namespace NKikimr {
         HullDs->LogoBlobs->PutToFresh(lsn, TKeyLogoBlob(id), TMemRecLogoBlob(ingress));
     }
 
-    void THullDbRecovery::ReplayAddHugeLogoBlobCmd(
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::ReplayAddHugeLogoBlobCmd(
             const TActorContext &ctx,
             const TLogoBlobID &id,
             const TIngress &ingress,
@@ -71,9 +76,10 @@ namespace NKikimr {
         HullDs->LogoBlobs->PutToFresh(lsn, TKeyLogoBlob(id), memRecLogoBlob);
     }
 
-    void THullDbRecovery::ReplayAddBulkSst(
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::ReplayAddBulkSst(
             const TActorContext &ctx,
-            const TAddBulkSstEssence &essence,
+            const TAddBulkSstEssence<TSstIndex> &essence,
             const TLsnSeg &seg,
             EOpMode mode)
     {
@@ -103,7 +109,8 @@ namespace NKikimr {
     }
 
     ///////////////// BLOCKS ////////////////////////////////////////////////
-    void THullDbRecovery::ReplayAddBlockCmd(
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::ReplayAddBlockCmd(
             const TActorContext &ctx,
             ui64 tabletId,
             ui32 gen,
@@ -117,12 +124,13 @@ namespace NKikimr {
         HullDs->Blocks->PutToFresh(lsn, TKeyBlock(tabletId), TMemRecBlock(gen));
     }
 
-    void THullDbRecovery::UpdateBlocksCache(ui64 tabletId, ui32 gen, ui64 issuerGuid, ui64 lsn, EOpMode mode) {
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::UpdateBlocksCache(ui64 tabletId, ui32 gen, ui64 issuerGuid, ui64 lsn, EOpMode mode) {
         switch (mode) {
-            case THullDbRecovery::NORMAL:
+            case NORMAL:
                 BlocksCache.CommitInFlight(tabletId, {gen, issuerGuid}, lsn);
                 break;
-            case THullDbRecovery::RECOVERY:
+            case RECOVERY:
                 // Update cache of blocks; we update it even when we replay log as we preinitialize
                 // cache only with SST's
                 BlocksCache.UpdatePersistent(tabletId, {gen, issuerGuid});
@@ -133,7 +141,8 @@ namespace NKikimr {
         }
     }
 
-    void THullDbRecovery::UpdateBlocksCache(const TBlocksSst &sst) {
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::UpdateBlocksCache(const TBlocksSst &sst) {
         Y_VERIFY_S(sst.IsLoaded(), HullDs->HullCtx->VCtx->VDiskLogPrefix);
 
         THashSet<ui64> deletedTablets;
@@ -152,7 +161,8 @@ namespace NKikimr {
         }
     }
 
-    void THullDbRecovery::UpdateBlocksCache(
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::UpdateBlocksCache(
             const std::shared_ptr<TFreshAppendixBlocks> &blocks,
             TLsnSeg seg,
             EOpMode mode)
@@ -172,7 +182,8 @@ namespace NKikimr {
     }
 
     ///////////////// GC ////////////////////////////////////////////////////
-    void THullDbRecovery::ReplayAddBarrierCmd(
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::ReplayAddBarrierCmd(
             const TActorContext &ctx,
             ui64 tabletID,
             ui32 channel,
@@ -196,7 +207,8 @@ namespace NKikimr {
         }
     }
 
-    void THullDbRecovery::UpdateBarrierCache(const TKeyBarrier& key) {
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::UpdateBarrierCache(const TKeyBarrier& key) {
         // take a snapshot of the database including new record's LSN
         auto snapshot = HullDs->Barriers->GetSnapshotForLocalRead();
 
@@ -214,7 +226,8 @@ namespace NKikimr {
         }
     }
 
-    void THullDbRecovery::UpdateBarrierCache(const std::shared_ptr<TFreshAppendixBarriers>& barriers) {
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::UpdateBarrierCache(const std::shared_ptr<TFreshAppendixBarriers>& barriers) {
         Y_DEBUG_ABORT_UNLESS(barriers);
 
         // update barriers cache with newly inserted elements
@@ -227,7 +240,8 @@ namespace NKikimr {
     }
 
     // function checks incoming garbage collection message for duplicates
-    bool THullDbRecovery::CheckGC(const TActorContext &ctx, const NKikimrBlobStorage::TEvVCollectGarbage &record) {
+    template <class TSstIndex>
+    bool THullDbRecovery<TSstIndex>::CheckGC(const TActorContext &ctx, const NKikimrBlobStorage::TEvVCollectGarbage &record) {
         TVector<TLogoBlobID> vec;
         vec.reserve(record.KeepSize() + record.DoNotKeepSize());
 
@@ -261,7 +275,8 @@ namespace NKikimr {
         return true;
     }
 
-    TBlocksCache::TBlockRes THullDbRecovery::IsBlocked(const NKikimrBlobStorage::TEvVCollectGarbage &record) const {
+    template <class TSstIndex>
+    TBlocksCache::TBlockRes THullDbRecovery<TSstIndex>::IsBlocked(const NKikimrBlobStorage::TEvVCollectGarbage &record) const {
         const ui64 tabletID = record.GetTabletId();
         const ui32 recordGeneration = record.GetRecordGeneration();
         const ui32 collectGeneration = record.GetCollectGeneration();
@@ -286,17 +301,19 @@ namespace NKikimr {
         }
     }
 
-    void THullDbRecovery::ReplayAddGCCmd(
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::ReplayAddGCCmd(
             const TActorContext &ctx,
             const NKikimrBlobStorage::TEvVCollectGarbage &record,
             const TBarrierIngress &ingress,
             ui64 lsn)
     {
-        ReplayAddGCCmd_BarrierSubcommand(ctx, record, ingress, lsn, THullDbRecovery::NORMAL);
-        ReplayAddGCCmd_LogoBlobsSubcommand(ctx, record, lsn, THullDbRecovery::NORMAL);
+        ReplayAddGCCmd_BarrierSubcommand(ctx, record, ingress, lsn, NORMAL);
+        ReplayAddGCCmd_LogoBlobsSubcommand(ctx, record, lsn, NORMAL);
     }
 
-    void THullDbRecovery::ReplayAddGCCmd_BarrierSubcommand(
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::ReplayAddGCCmd_BarrierSubcommand(
             const TActorContext &ctx,
             const NKikimrBlobStorage::TEvVCollectGarbage &record,
             const TBarrierIngress &ingress,
@@ -318,7 +335,8 @@ namespace NKikimr {
         }
     }
 
-    void THullDbRecovery::ReplayAddGCCmd_LogoBlobsSubcommand(
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::ReplayAddGCCmd_LogoBlobsSubcommand(
             const TActorContext &ctx,
             const NKikimrBlobStorage::TEvVCollectGarbage &record,
             ui64 lsn,
@@ -359,7 +377,8 @@ namespace NKikimr {
         }
     }
 
-    void THullDbRecovery::ReplaySyncDataCmd_LogoBlobsBatch(
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::ReplaySyncDataCmd_LogoBlobsBatch(
             const TActorContext &ctx,
             std::shared_ptr<TFreshAppendixLogoBlobs> &&logoBlobs,
             TLsnSeg seg,
@@ -375,7 +394,8 @@ namespace NKikimr {
         HullDs->LogoBlobs->PutToFresh(std::move(logoBlobs), seg.First, seg.Last);
     }
 
-    void THullDbRecovery::ReplaySyncDataCmd_BlocksBatch(
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::ReplaySyncDataCmd_BlocksBatch(
             const TActorContext &ctx,
             std::shared_ptr<TFreshAppendixBlocks> &&blocks,
             TLsnSeg seg,
@@ -392,7 +412,8 @@ namespace NKikimr {
         HullDs->Blocks->PutToFresh(std::move(blocks), seg.First, seg.Last);
     }
 
-    void THullDbRecovery::ReplaySyncDataCmd_BarriersBatch(
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::ReplaySyncDataCmd_BarriersBatch(
             const TActorContext &ctx,
             std::shared_ptr<TFreshAppendixBarriers> &&barriers,
             TLsnSeg seg,
@@ -411,21 +432,24 @@ namespace NKikimr {
         HullDs->Barriers->PutToFresh(std::move(barriers), seg.First, seg.Last);
     }
 
-    void THullDbRecovery::GetOwnedChunks(TSet<TChunkIdx>& chunks) const
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::GetOwnedChunks(TSet<TChunkIdx>& chunks) const
     {
         HullDs->LogoBlobs->GetOwnedChunks(chunks);
         HullDs->Blocks->GetOwnedChunks(chunks);
         HullDs->Barriers->GetOwnedChunks(chunks);
     }
 
-    void THullDbRecovery::ResolveStripeSsts(const THashSet<TChunkIdx>& stripeChunks)
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::ResolveStripeSsts(const THashSet<TChunkIdx>& stripeChunks)
     {
         HullDs->LogoBlobs->ResolveStripeSsts(stripeChunks);
         HullDs->Blocks->ResolveStripeSsts(stripeChunks);
         HullDs->Barriers->ResolveStripeSsts(stripeChunks);
     }
 
-    void THullDbRecovery::ForEachStripeExtent(const THashSet<TChunkIdx>& stripeChunks,
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::ForEachStripeExtent(const THashSet<TChunkIdx>& stripeChunks,
             const std::function<void(const TDiskPart&)>& callback) const
     {
         HullDs->LogoBlobs->ForEachStripeExtent(stripeChunks, callback);
@@ -433,14 +457,16 @@ namespace NKikimr {
         HullDs->Barriers->ForEachStripeExtent(stripeChunks, callback);
     }
 
-    void THullDbRecovery::BuildBarrierCache()
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::BuildBarrierCache()
     {
         if (HullDs->HullCtx->BarrierValidation) {
             BarrierCache.Build(HullDs->HullCtx, *HullDs->Barriers);
         }
     }
 
-    void THullDbRecovery::BuildBlocksCache()
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::BuildBlocksCache()
     {
         BlocksCache.Build(HullDs->HullCtx, HullDs->Blocks);
         if (HullDs && HullDs->Barriers) {
@@ -456,12 +482,14 @@ namespace NKikimr {
         }
     }
 
-    TSatisfactionRank THullDbRecovery::GetSatisfactionRank(EHullDbType t, ESatisfactionRankType s) const
+    template <class TSstIndex>
+    TSatisfactionRank THullDbRecovery<TSstIndex>::GetSatisfactionRank(EHullDbType t, ESatisfactionRankType s) const
     {
         return HullDs->GetSatisfactionRank(t, s);
     }
 
-    void THullDbRecovery::OutputHtmlForDb(IOutputStream &str) const
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::OutputHtmlForDb(IOutputStream &str) const
     {
         if (HullDs) {
             if (HullDs->LogoBlobs)
@@ -473,14 +501,16 @@ namespace NKikimr {
         }
     }
 
-    void THullDbRecovery::OutputHtmlForHugeBlobDeleter(IOutputStream &str) const
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::OutputHtmlForHugeBlobDeleter(IOutputStream &str) const
     {
         if (HullDs && HullDs->LogoBlobs) {
             HullDs->LogoBlobs->DelayedCompactionDeleterInfo->RenderState(str);
         }
     }
 
-    void THullDbRecovery::OutputProtoForDb(NKikimrVDisk::VDiskStat *proto) const {
+    template <class TSstIndex>
+    void THullDbRecovery<TSstIndex>::OutputProtoForDb(NKikimrVDisk::VDiskStat *proto) const {
         if (HullDs) {
             if (HullDs->LogoBlobs) {
                 HullDs->LogoBlobs->OutputProto(proto->mutable_logoblobs());
@@ -493,5 +523,9 @@ namespace NKikimr {
             }
         }
     }
+
+#define INSTANTIATE(TSstIndex) template class THullDbRecovery<TSstIndex>;
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

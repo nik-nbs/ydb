@@ -1,11 +1,14 @@
 #include "hulldb_bulksst_add.h"
 
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
+
 namespace NKikimr {
 
     ////////////////////////////////////////////////////////////////////////////////
     // TAddBulkSstEssence
     ////////////////////////////////////////////////////////////////////////////////
-    void TAddBulkSstEssence::DestructiveMerge(TAddBulkSstEssence &&e) {
+    template <class TSstIndex>
+    void TAddBulkSstEssence<TSstIndex>::DestructiveMerge(TAddBulkSstEssence &&e) {
         if (!e.LogoBlobsAdditions.empty()) {
             Y_ABORT_UNLESS(LogoBlobsAdditions.empty());
             LogoBlobsAdditions = std::move(e.LogoBlobsAdditions);
@@ -20,7 +23,8 @@ namespace NKikimr {
         }
     }
 
-    void TAddBulkSstEssence::SerializeToProto(NKikimrVDiskData::TAddBulkSstRecoveryLogRec &pb) const {
+    template <class TSstIndex>
+    void TAddBulkSstEssence<TSstIndex>::SerializeToProto(NKikimrVDiskData::TAddBulkSstRecoveryLogRec &pb) const {
         for (const auto &x : LogoBlobsAdditions) {
             SerializeToProto(x, pb.AddLogoBlobsAdditions());
         }
@@ -32,7 +36,8 @@ namespace NKikimr {
         }
     }
 
-    void TAddBulkSstEssence::Output(IOutputStream &str) const {
+    template <class TSstIndex>
+    void TAddBulkSstEssence<TSstIndex>::Output(IOutputStream &str) const {
 
         // output to stream one Db addition, works with different Db types
         auto renderOneDbAdditions = [&str] (auto &additions, const char *name) {
@@ -49,7 +54,8 @@ namespace NKikimr {
         str << "}";
     }
 
-    TString TAddBulkSstEssence::ToString() const {
+    template <class TSstIndex>
+    TString TAddBulkSstEssence<TSstIndex>::ToString() const {
         TStringStream str;
         Output(str);
         return str.Str();
@@ -58,17 +64,19 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////////
     // TEvAddBulkSst
     ////////////////////////////////////////////////////////////////////////////////
-    TEvAddBulkSst::TEvAddBulkSst(
+    template <class TSstIndex>
+    TEvAddBulkSst<TSstIndex>::TEvAddBulkSst(
             TVector<ui32>&& reservedChunks,
             TVector<ui32>&& chunksToCommit,
-            TLogoBlobsSstPtr &&oneLogoBlobsSst,
+            TLogoBlobsSstPtr<TSstIndex> &&oneLogoBlobsSst,
             ui32 oneLogoBlobsSstRecsNum)
         : ReservedChunks(std::move(reservedChunks))
         , ChunksToCommit(std::move(chunksToCommit))
         , Essence(std::move(oneLogoBlobsSst), oneLogoBlobsSstRecsNum)
     {}
 
-    TString TEvAddBulkSst::Serialize(NPDisk::TCommitRecord &commitRecord) {
+    template <class TSstIndex>
+    TString TEvAddBulkSst<TSstIndex>::Serialize(NPDisk::TCommitRecord &commitRecord) {
         // serialized message
         TString data;
 
@@ -86,6 +94,12 @@ namespace NKikimr {
 
         return data;
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template struct TAddBulkSstEssence<TSstIndex>; \
+    template struct TEvAddBulkSst<TSstIndex>;
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr
 

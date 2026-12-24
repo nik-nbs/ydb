@@ -10,6 +10,7 @@
 
 namespace NKikimr {
 
+    template <class TSstIndex>
     class THull;
 
     ////////////////////////////////////////////////////////////////////////////
@@ -42,6 +43,7 @@ namespace NKikimr {
     // (BSHC50). Fresh compaction needs no chunk beyond the reserved ones only as long
     // as these writers stay within what rounding up to whole chunks leaves spare.
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     class TFreshAdmissionGate {
     public:
         enum class EDecision {
@@ -53,7 +55,7 @@ namespace NKikimr {
         // Handles a parked event again, exactly as if it had just arrived.
         using TRedispatch = std::function<void(std::unique_ptr<IEventHandle>, const TActorContext&)>;
 
-        TFreshAdmissionGate(TIntrusivePtr<TVDiskContext> vctx, TPDiskCtxPtr pdiskCtx, std::shared_ptr<THull> hull,
+        TFreshAdmissionGate(TIntrusivePtr<TVDiskContext> vctx, TPDiskCtxPtr pdiskCtx, std::shared_ptr<THull<TSstIndex>> hull,
             TRedispatch redispatch);
 
         // An arriving event has to go behind the ones already waiting.
@@ -95,7 +97,7 @@ namespace NKikimr {
 
         const TIntrusivePtr<TVDiskContext> VCtx;
         const TPDiskCtxPtr PDiskCtx;
-        const std::shared_ptr<THull> Hull;
+        const std::shared_ptr<THull<TSstIndex>> Hull;
         const TRedispatch Redispatch;
 
         std::deque<std::unique_ptr<IEventHandle>> Parked;

@@ -5,7 +5,8 @@
 
 namespace NKikimr {
 
-    class TScrubCoroImpl::TBlobLocationExtractorMerger {
+    template <class TSstIndex>
+    class TScrubCoroImpl<TSstIndex>::TBlobLocationExtractorMerger {
     protected:
         const TBlobStorageGroupType GType;
 
@@ -46,21 +47,22 @@ namespace NKikimr {
         }
     };
 
-    class TScrubCoroImpl::TSstBlobMerger : public TBlobLocationExtractorMerger {
+    template <class TSstIndex>
+    class TScrubCoroImpl<TSstIndex>::TSstBlobMerger : public TBlobLocationExtractorMerger {
         const TString VDiskLogPrefix;
-        TLevelIndexSnapshot::TForwardIterator Iter; // whole database iterator to merge records for GC checking
+        typename TLevelIndexSnapshot::TForwardIterator Iter; // whole database iterator to merge records for GC checking
         TIndexRecordMerger Merger; // merger for these records
         TIntrusivePtr<TBarriersSnapshot::TBarriersEssence> Essence;
         const bool AllowKeepFlags;
         std::optional<bool> KeepData;
 
     public:
-        TSstBlobMerger(const THullDsSnap& snap,
+        TSstBlobMerger(const THullDsSnap<TSstIndex>& snap,
                 TIntrusivePtr<TBarriersSnapshot::TBarriersEssence> essence)
             : TBlobLocationExtractorMerger(snap.HullCtx->VCtx->Top->GType)
             , VDiskLogPrefix(snap.HullCtx->VCtx->VDiskLogPrefix)
             , Iter(snap.HullCtx, &snap.LogoBlobsSnap)
-            , Merger(GType)
+            , Merger(this->GType)
             , Essence(std::move(essence))
             , AllowKeepFlags(snap.HullCtx->AllowKeepFlags)
         {

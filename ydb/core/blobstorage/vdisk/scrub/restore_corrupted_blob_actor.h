@@ -48,6 +48,7 @@ namespace NKikimr {
         {}
     };
 
+    template <class TSstIndex>
     IActor *CreateRestoreCorruptedBlobActor(TActorId skeletonId, TEvRestoreCorruptedBlob::TPtr& ev,
         TIntrusivePtr<TBlobStorageGroupInfo> info, TIntrusivePtr<TVDiskContext> vctx,
         TPDiskCtxPtr pdiskCtx, TIntrusivePtr<TVDiskConfig> vcfg);

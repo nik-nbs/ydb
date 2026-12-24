@@ -14,17 +14,17 @@ namespace NKikimr {
         // In emergency mode Level 0 is a source too: Balance, which otherwise
         // drains it, is skipped there.
         ////////////////////////////////////////////////////////////////////////////
-        template <class TKey, class TMemRec>
+        template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
         class TStrategyEmergency {
         public:
-            using TTask = ::NKikimr::NHullComp::TTask<TKey, TMemRec>;
-            using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec>;
+            using TTask = ::NKikimr::NHullComp::TTask<TKey, TMemRec, TSstIndex>;
+            using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>;
             using TLevelSegmentPtr = TIntrusivePtr<TLevelSegment>;
-            using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>;
-            using TLevelSliceSnapshot = ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec>;
+            using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>;
+            using TLevelSliceSnapshot = ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec, TSstIndex>;
             using TSortedLevel = typename TLevelSliceSnapshot::TSortedLevel;
             using TSegments = typename TLevelSliceSnapshot::TSegments;
-            using TUtils = ::NKikimr::NHullComp::TUtils<TKey, TMemRec>;
+            using TUtils = ::NKikimr::NHullComp::TUtils<TKey, TMemRec, TSstIndex>;
             using TSstLiveData = typename TUtils::TSstLiveData;
 
             TStrategyEmergency(

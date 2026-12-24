@@ -781,7 +781,7 @@ namespace {
                     break;
                 }
                 case TEvBlobStorage::EvHullChange: {
-                    const auto* msg = ev->Get<THullChange<TKeyLogoBlob, TMemRecLogoBlob>>();
+                    const auto* msg = ev->Get<THullChange<TKeyLogoBlob, TMemRecLogoBlob, TSplitLogoBlobSstIndex>>();
                     if (msg->FreshCompaction && msg->Aborted) {
                         ++aborts;
                         UNIT_ASSERT_VALUES_EQUAL(msg->ReservedChunks.size(), failures == 1 ? 0 : 1);
@@ -889,7 +889,7 @@ namespace {
                     ++(ev->Get<NPDisk::TEvChunkReserve>()->ForHousekeeping ? housekeepingReserves : admissionReserves);
                     break;
                 case TEvBlobStorage::EvHullChange: {
-                    const auto* msg = ev->Get<THullChange<TKeyLogoBlob, TMemRecLogoBlob>>();
+                    const auto* msg = ev->Get<THullChange<TKeyLogoBlob, TMemRecLogoBlob, TSplitLogoBlobSstIndex>>();
                     if (msg->FreshCompaction && !msg->Aborted) {
                         freshCompactionChunks.push_back(msg->CommitChunks.size());
                     }
@@ -983,7 +983,7 @@ namespace {
                     housekeepingReserves += ev->Get<NPDisk::TEvChunkReserve>()->ForHousekeeping;
                     break;
                 case TEvBlobStorage::EvHullChange: {
-                    const auto* msg = ev->Get<THullChange<TKeyLogoBlob, TMemRecLogoBlob>>();
+                    const auto* msg = ev->Get<THullChange<TKeyLogoBlob, TMemRecLogoBlob, TSplitLogoBlobSstIndex>>();
                     if (msg->FreshCompaction && !msg->Aborted) {
                         freshCompactionChunks.push_back(msg->CommitChunks.size());
                     }

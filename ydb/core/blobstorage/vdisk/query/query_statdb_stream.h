@@ -9,9 +9,6 @@
 
 namespace NKikimr {
 
-    template <class TKey, class TMemRec>
-    struct TLevelSegment;
-
     // Accumulates complete tablets into a bounded response batch while retaining
     // only one in-progress tablet and the small all-channel aggregate.
     class TLogoBlobIndexStatStreamAccumulator {
@@ -62,9 +59,11 @@ namespace NKikimr {
             const TKeyLogoBlob& key,
             ui64);
 
+        template <class TLevelSegment>
         void UpdateLevelRecord(const TMemRecLogoBlob& memRec, const TDiskPart*,
-                const TKeyLogoBlob& key, ui64,
-                const TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>*);
+                const TKeyLogoBlob& key, ui64, const TLevelSegment*) {
+            Update(key, memRec);
+        }
 
         void FinishKey(const TKeyLogoBlob&);
 
