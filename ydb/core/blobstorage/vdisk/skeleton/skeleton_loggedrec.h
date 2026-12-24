@@ -12,6 +12,7 @@
 
 namespace NKikimr {
 
+    template <class TSstIndex>
     class THull;
 
     // FIXME: make debug logging consistent via all handlers
@@ -34,12 +35,13 @@ namespace NKikimr {
     // ILoggedRec -- interface for a record that has been written to the
     // recovery log.
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     class ILoggedRec {
     public:
         ILoggedRec(TLsnSeg seg, bool confirmSyncLogAlso);
         virtual ~ILoggedRec() = default;
         // a method that replays changes that has been written to the recovery log
-        virtual void Replay(THull &hull, const TActorContext &ctx) = 0;
+        virtual void Replay(THull<TSstIndex> &hull, const TActorContext &ctx) = 0;
 
         const TLsnSeg Seg;
         const bool ConfirmSyncLogAlso;
@@ -52,14 +54,15 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecVPut -- incapsulates TEvVPut replay action (for small blobs)
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    class TLoggedRecVPut : public ILoggedRec {
+    template <class TSstIndex>
+    class TLoggedRecVPut : public ILoggedRec<TSstIndex> {
     public:
         TLoggedRecVPut(TLsnSeg seg, bool confirmSyncLogAlso, const TLogoBlobID &id, const TIngress &ingress,
             TRope &&buffer, std::optional<ui64> checksum, std::unique_ptr<TEvBlobStorage::TEvVPutResult> result,
             const TActorId &recipient, ui64 recipientCookie, NWilson::TTraceId traceId,
             NKikimrBlobStorage::EPutHandleClass handleClass, const TVDiskID& vdiskId,
             const TIntrusivePtr<TVDiskConfig>& config, const TVDiskContextPtr& vctx);
-        void Replay(THull &hull, const TActorContext &ctx) override;
+        void Replay(THull<TSstIndex> &hull, const TActorContext &ctx) override;
 
         NWilson::TTraceId GetTraceId() const;
 
@@ -78,7 +81,8 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecVMultiPutItem -- incapsulates TEvVMultiPut item replay action (for small blobs)
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    class TLoggedRecVMultiPutItem : public ILoggedRec {
+    template <class TSstIndex>
+    class TLoggedRecVMultiPutItem : public ILoggedRec<TSstIndex> {
     public:
         struct TReply {
             std::unique_ptr<TEvVMultiPutItemResult> Item;
@@ -90,7 +94,7 @@ namespace NKikimr {
             const TActorId &recipient, ui64 recipientCookie, NWilson::TTraceId traceId,
             NKikimrBlobStorage::EPutHandleClass handleClass, const TVDiskID& vdiskId,
             const TIntrusivePtr<TVDiskConfig>& config, const TVDiskContextPtr& vctx);
-        void Replay(THull &hull, const TActorContext &ctx) override;
+        void Replay(THull<TSstIndex> &hull, const TActorContext &ctx) override;
 
         NWilson::TTraceId GetTraceId() const;
 
@@ -108,12 +112,13 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecVPut -- incapsulates TEvVPut replay action (for huge blobs)
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    class TLoggedRecVPutHuge : public ILoggedRec {
+    template <class TSstIndex>
+    class TLoggedRecVPutHuge : public ILoggedRec<TSstIndex> {
     public:
         TLoggedRecVPutHuge(TLsnSeg seg, bool confirmSyncLogAlso, const TActorId &hugeKeeperId,
                 TEvHullLogHugeBlob::TPtr ev,  const TVDiskID& vdiskId,
                 const TIntrusivePtr<TVDiskConfig>& config, const TVDiskContextPtr& vctx);
-        void Replay(THull &hull, const TActorContext &ctx) override;
+        void Replay(THull<TSstIndex> &hull, const TActorContext &ctx) override;
 
     private:
         const TActorId HugeKeeperId;
@@ -124,11 +129,12 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecVBlock -- incapsulates TEvVBlock replay action
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    class TLoggedRecVBlock : public ILoggedRec {
+    template <class TSstIndex>
+    class TLoggedRecVBlock : public ILoggedRec<TSstIndex> {
     public:
         TLoggedRecVBlock(TLsnSeg seg, bool confirmSyncLogAlso, ui64 tabletId, ui32 gen, ui64 issuerGuid,
                 std::unique_ptr<TEvBlobStorage::TEvVBlockResult> result, const TActorId &recipient, ui64 recipientCookie);
-        void Replay(THull &hull, const TActorContext &ctx) override;
+        void Replay(THull<TSstIndex> &hull, const TActorContext &ctx) override;
 
     private:
         ui64 TabletId;
@@ -142,12 +148,13 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecVCollectGarbage -- incapsulates TEvVCollectGarbage replay action
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    class TLoggedRecVCollectGarbage : public ILoggedRec {
+    template <class TSstIndex>
+    class TLoggedRecVCollectGarbage : public ILoggedRec<TSstIndex> {
     public:
         TLoggedRecVCollectGarbage(TLsnSeg seg, bool confirmSyncLogAlso, TBarrierIngress ingress,
                 std::unique_ptr<TEvBlobStorage::TEvVCollectGarbageResult> result,
                 TEvBlobStorage::TEvVCollectGarbage::TPtr origEv);
-        void Replay(THull &hull, const TActorContext &ctx) override;
+        void Replay(THull<TSstIndex> &hull, const TActorContext &ctx) override;
 
     private:
         TBarrierIngress Ingress;
@@ -159,11 +166,12 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecLocalSyncData -- incapsulates TEvLocalSyncData replay action
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    class TLoggedRecLocalSyncData : public ILoggedRec {
+    template <class TSstIndex>
+    class TLoggedRecLocalSyncData : public ILoggedRec<TSstIndex> {
     public:
         TLoggedRecLocalSyncData(TLsnSeg seg, bool confirmSyncLogAlso, std::unique_ptr<TEvLocalSyncDataResult> result,
                 TEvLocalSyncData::TPtr origEv, TActorId syncLogActorId);
-        void Replay(THull &hull, const TActorContext &ctx) override;
+        void Replay(THull<TSstIndex> &hull, const TActorContext &ctx) override;
 
     private:
         std::unique_ptr<TEvLocalSyncDataResult> Result;
@@ -175,12 +183,13 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecAnubisOsirisPut -- incapsulates TEvAnubisOsirisPut replay action
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    class TLoggedRecAnubisOsirisPut : public ILoggedRec {
+    template <class TSstIndex>
+    class TLoggedRecAnubisOsirisPut : public ILoggedRec<TSstIndex> {
     public:
         TLoggedRecAnubisOsirisPut(TLsnSeg seg, bool confirmSyncLogAlso,
                 const THullDbInsert &insert, std::unique_ptr<TEvAnubisOsirisPutResult> result,
                 TEvAnubisOsirisPut::TPtr origEv);
-        void Replay(THull &hull, const TActorContext &ctx) override;
+        void Replay(THull<TSstIndex> &hull, const TActorContext &ctx) override;
 
     private:
         THullDbInsert Insert;
@@ -191,10 +200,11 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecPhantoms -- incapsulates TEvDetectedPhantomBlob replay action
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    class TLoggedRecPhantoms : public ILoggedRec {
+    template <class TSstIndex>
+    class TLoggedRecPhantoms : public ILoggedRec<TSstIndex> {
     public:
         TLoggedRecPhantoms(TLsnSeg seg, bool confirmSyncLogAlso, TEvDetectedPhantomBlob::TPtr origEv);
-        void Replay(THull &hull, const TActorContext &ctx) override;
+        void Replay(THull<TSstIndex> &hull, const TActorContext &ctx) override;
 
     private:
         TEvDetectedPhantomBlob::TPtr OrigEv;
@@ -203,13 +213,14 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecDelLogoBlobDataSyncLog -- incapsulates TEvDelLogoBlobDataSyncLog replay action
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    class TLoggedRecDelLogoBlobDataSyncLog : public ILoggedRec {
+    template <class TSstIndex>
+    class TLoggedRecDelLogoBlobDataSyncLog : public ILoggedRec<TSstIndex> {
     public:
         TLoggedRecDelLogoBlobDataSyncLog(TLsnSeg seg, bool confirmSyncLogAlso,
                 const THullDbInsert &insert,
                 std::unique_ptr<TEvDelLogoBlobDataSyncLogResult> result, const TActorId &recipient,
                 ui64 recipientCookie);
-        void Replay(THull &hull, const TActorContext &ctx) override;
+        void Replay(THull<TSstIndex> &hull, const TActorContext &ctx) override;
 
     private:
         THullDbInsert Insert;
@@ -222,25 +233,27 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecAddBulkSst -- incapsulates TEvAddBulkSst replay action
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    class TLoggedRecAddBulkSst : public ILoggedRec {
+    template <class TSstIndex>
+    class TLoggedRecAddBulkSst : public ILoggedRec<TSstIndex> {
     public:
-        TLoggedRecAddBulkSst(TLsnSeg seg, bool confirmSyncLogAlso, TEvAddBulkSst::TPtr ev);
-        void Replay(THull &hull, const TActorContext &ctx) override;
+        TLoggedRecAddBulkSst(TLsnSeg seg, bool confirmSyncLogAlso, typename TEvAddBulkSst<TSstIndex>::TPtr ev);
+        void Replay(THull<TSstIndex> &hull, const TActorContext &ctx) override;
 
     private:
-        TEvAddBulkSst::TPtr OrigEv;
+        typename TEvAddBulkSst<TSstIndex>::TPtr OrigEv;
     };
 
 
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecsVault -- cookie manager for LoggedRecs that are in flight
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     class TLoggedRecsVault {
     public:
         TLoggedRecsVault();
         ~TLoggedRecsVault();
-        intptr_t Put(ILoggedRec *rec);
-        ILoggedRec *Extract(intptr_t id);
+        intptr_t Put(ILoggedRec<TSstIndex> *rec);
+        ILoggedRec<TSstIndex> *Extract(intptr_t id);
         // returns last lsn of last record in flight if any
         std::optional<ui64> GetLastLsnInFlight() const;
 

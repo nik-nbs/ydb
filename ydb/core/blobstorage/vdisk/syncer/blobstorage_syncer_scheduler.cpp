@@ -5,6 +5,7 @@
 #include "syncer_job_task.h"
 #include "syncer_job_actor.h"
 #include "syncer_merger.h"
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/blobstorage/vdisk/common/blobstorage_dblogcutter.h>
 #include <ydb/core/blobstorage/vdisk/common/blobstorage_status.h>
 
@@ -197,7 +198,14 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TSyncerScheduler
     ////////////////////////////////////////////////////////////////////////////
-    class TSyncerScheduler : public TActorBootstrapped<TSyncerScheduler> {
+    template <class TSstIndex>
+    class TSyncerScheduler : public TActorBootstrapped<TSyncerScheduler<TSstIndex>> {
+        using TThis = TSyncerScheduler;
+        using TActor = TActorBootstrapped<TSyncerScheduler<TSstIndex>>;
+        using TActor::Become;
+        using TActor::Die;
+
+        const TIntrusivePtr<TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>> LevelIndexLogoBlob;
         using IActor::Schedule; // name is used by IActor API
 
         // from protobuf
@@ -471,7 +479,8 @@ namespace NKikimr {
                 YDB_LOG_INFO_CTX(ctx, VDISKP(SyncerContext->VCtx->VDiskLogPrefix, "SyncerScheduler: full sync started: vDiskId# %s syncState# %s", vDiskId.ToString().data(), peerSyncState.SyncState.ToString().data()));
             }
 
-            auto mergerActor = ctx.Register(CreateIndexMergerActor(SyncerContext, ctx.SelfID, GatheredDisksForFullSync, GInfo));
+            auto mergerActor = ctx.Register(CreateIndexMergerActor<TSstIndex>(SyncerContext, ctx.SelfID, GatheredDisksForFullSync, GInfo,
+                LevelIndexLogoBlob));
             ActiveActors.Insert(mergerActor, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
 
             FullSyncsInProgress[mergerActor].swap(GatheredDisksForFullSync);
@@ -616,8 +625,10 @@ namespace NKikimr {
                          const TIntrusivePtr<TSyncerData> &syncerData,
                          const TActorId &committerId,
                          const TActorId &notifyId,
-                         THashMap<ui32, TActorId> recoveredPeers)
-            : TActorBootstrapped<TSyncerScheduler>()
+                         THashMap<ui32, TActorId> recoveredPeers,
+                         TIntrusivePtr<TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>> levelIndexLogoBlob)
+            : TActor()
+            , LevelIndexLogoBlob(std::move(levelIndexLogoBlob))
             , SyncerContext(sc)
             , GInfo(info)
             , SyncerData(syncerData)
@@ -636,13 +647,23 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // SYNCER ACTOR CREATOR
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor* CreateSyncerSchedulerActor(const TIntrusivePtr<TSyncerContext> &sc,
                                        const TIntrusivePtr<TBlobStorageGroupInfo> &info,
                                        const TIntrusivePtr<TSyncerData> &syncerData,
                                        const TActorId &committerId,
                                        const TActorId &notifyId,
-                                       THashMap<ui32, TActorId> recoveredPeers) {
-        return new TSyncerScheduler(sc, info, syncerData, committerId, notifyId, std::move(recoveredPeers));
+                                       THashMap<ui32, TActorId> recoveredPeers,
+                                       TIntrusivePtr<TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>> levelIndexLogoBlob) {
+        return new TSyncerScheduler<TSstIndex>(sc, info, syncerData, committerId, notifyId, std::move(recoveredPeers),
+            std::move(levelIndexLogoBlob));
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor* CreateSyncerSchedulerActor<TSstIndex>(const TIntrusivePtr<TSyncerContext>&, \
+        const TIntrusivePtr<TBlobStorageGroupInfo>&, const TIntrusivePtr<TSyncerData>&, const TActorId&, \
+        const TActorId&, THashMap<ui32, TActorId>, TIntrusivePtr<TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>>);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

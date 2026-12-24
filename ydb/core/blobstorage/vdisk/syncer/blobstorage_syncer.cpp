@@ -6,6 +6,7 @@
 #include "blobstorage_syncer_recoverlostdata.h"
 #include "guid_recovery.h"
 #include "guid_propagator.h"
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/blobstorage/base/html.h>
 #include <ydb/core/blobstorage/vdisk/common/blobstorage_dblogcutter.h>
 #include <ydb/core/blobstorage/vdisk/common/blobstorage_status.h>
@@ -157,7 +158,16 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TSyncer
     ////////////////////////////////////////////////////////////////////////////
-    class TSyncer : public TActorBootstrapped<TSyncer> {
+    template <class TSstIndex>
+    class TSyncer : public TActorBootstrapped<TSyncer<TSstIndex>> {
+        using TThis = TSyncer;
+        using TActor = TActorBootstrapped<TSyncer<TSstIndex>>;
+        using TActor::Become;
+        using TActor::Die;
+        using TActor::Schedule;
+        using TActor::SelfId;
+
+        const TIntrusivePtr<TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>> LevelIndexLogoBlob;
         // from protobuf
         using ESyncStatus = NKikimrVDiskData::TSyncerVDiskEntry::ESyncStatus;
         using TSyncStatusVal = NKikimrVDiskData::TSyncerVDiskEntry;
@@ -229,8 +239,8 @@ namespace NKikimr {
         void StartScheduler(const TActorContext& ctx, THashMap<ui32, TActorId> recoveredPeers = {}) {
             Y_ABORT_UNLESS(!SchedulerId);
             YDB_LOG_DEBUG_CTX_COMP(ctx, BS_SYNCER, VDISKP(SyncerCtx->VCtx->VDiskLogPrefix, "%s: Creating syncer scheduler on node %d", __PRETTY_FUNCTION__, SelfId().NodeId()));
-            SchedulerId = ctx.Register(CreateSyncerSchedulerActor(SyncerCtx, GInfo, SyncerData, CommitterId, SelfId(),
-                    std::move(recoveredPeers)));
+            SchedulerId = ctx.Register(CreateSyncerSchedulerActor<TSstIndex>(SyncerCtx, GInfo, SyncerData, CommitterId, SelfId(),
+                    std::move(recoveredPeers), LevelIndexLogoBlob));
             ActiveActors.Insert(SchedulerId, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
         }
 
@@ -823,8 +833,10 @@ namespace NKikimr {
 
         TSyncer(const TIntrusivePtr<TSyncerContext> &sc,
                 const TIntrusivePtr<TBlobStorageGroupInfo> &info,
-                const TIntrusivePtr<TSyncerData> &syncerData)
-            : TActorBootstrapped<TSyncer>()
+                const TIntrusivePtr<TSyncerData> &syncerData,
+                TIntrusivePtr<TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>> levelIndexLogoBlob)
+            : TActor()
+            , LevelIndexLogoBlob(std::move(levelIndexLogoBlob))
             , SyncerCtx(sc)
             , GInfo(info)
             , SyncerData(syncerData)
@@ -839,9 +851,17 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // SYNCER ACTOR CREATOR
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor* CreateSyncerActor(const TIntrusivePtr<TSyncerContext> &sc,
                               const TIntrusivePtr<TBlobStorageGroupInfo> &info,
-                              const TIntrusivePtr<TSyncerData> &syncerData) {
-        return new TSyncer(sc, info, syncerData);
+                              const TIntrusivePtr<TSyncerData> &syncerData,
+                              TIntrusivePtr<TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>> levelIndexLogoBlob) {
+        return new TSyncer<TSstIndex>(sc, info, syncerData, std::move(levelIndexLogoBlob));
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor* CreateSyncerActor<TSstIndex>(const TIntrusivePtr<TSyncerContext>&, \
+        const TIntrusivePtr<TBlobStorageGroupInfo>&, const TIntrusivePtr<TSyncerData>&, TIntrusivePtr<TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>>);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 } // NKikimr

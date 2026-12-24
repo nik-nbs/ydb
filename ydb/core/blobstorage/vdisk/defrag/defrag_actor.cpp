@@ -8,6 +8,7 @@
 #include <ydb/core/blobstorage/vdisk/common/vdisk_hugeblobctx.h>
 #include <ydb/core/blobstorage/vdisk/huge/blobstorage_hullhuge.h>
 #include <ydb/core/blobstorage/vdisk/skeleton/blobstorage_takedbsnap.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/blobstorage/vdisk/common/vdisk_private_events.h>
 
 #include <ydb/library/actors/core/invoke.h>
@@ -96,8 +97,10 @@ namespace NKikimr {
     // from Huge Heap to decide if to run defragmentation.
     // TODO: think about running compaction in case of inactivity
     ////////////////////////////////////////////////////////////////////////////
-    class TDefragLocalScheduler : public TActorBootstrapped<TDefragLocalScheduler> {
+    template <class TSstIndex>
+    class TDefragLocalScheduler : public TActorBootstrapped<TDefragLocalScheduler<TSstIndex>> {
         friend class TActorBootstrapped<TDefragLocalScheduler>;
+        using TThis = TDefragLocalScheduler;
         std::shared_ptr<TDefragCtx> DCtx;
         const TActorId DefragActorId;
         TActorId CompactionManagerId;
@@ -110,6 +113,8 @@ namespace NKikimr {
         };
 
         class TDefragCompactionManager : public TActorBootstrapped<TDefragCompactionManager> {
+            using TThis = TDefragCompactionManager;
+
             std::shared_ptr<TDefragCtx> DCtx;
             bool CompInProgress = false;
 
@@ -127,7 +132,7 @@ namespace NKikimr {
                 YDB_LOG_INFO_COMP(BS_HULLCOMP, VDISKP(DCtx->VCtx->VDiskLogPrefix, "TDefragCompactionManager starts new compaction"),
                     {"marker", "BSVDD10"});
                 CompInProgress = true;
-                Send(DCtx->SkeletonId, TEvCompactVDisk::Create(EHullDbType::LogoBlobs, TEvCompactVDisk::EMode::FULL, false));
+                this->Send(DCtx->SkeletonId, TEvCompactVDisk::Create(EHullDbType::LogoBlobs, TEvCompactVDisk::EMode::FULL, false));
             }
 
             void Handle(TEvCompactVDiskResult::TPtr&) {
@@ -141,11 +146,11 @@ namespace NKikimr {
             }
 
             void PassAway() override {
-                TActorBootstrapped::PassAway();
+                TActorBootstrapped<TDefragCompactionManager>::PassAway();
             }
 
             void Bootstrap() {
-                Become(&TThis::StateFunc);
+                this->Become(&TThis::StateFunc);
             }
 
             STRICT_STFUNC(StateFunc,
@@ -156,6 +161,8 @@ namespace NKikimr {
         };
 
         class TDefragPlannerActor : public TActorBootstrapped<TDefragPlannerActor> {
+            using TThis = TDefragPlannerActor;
+
             std::shared_ptr<TDefragCtx> DCtx;
             TActorId ParentId;
             const TActorId CompactionManagerId;
@@ -177,17 +184,17 @@ namespace NKikimr {
                 ParentId = parentId;
                 // sample the stripe chunks before taking the snapshot: the set has to stay fixed for the whole scan
                 TActivationContext::Send(IEventHandle::Create(TEvBlobStorage::EvHugeQueryStripeChunks, 0,
-                    DCtx->HugeKeeperId, SelfId(), nullptr, 0));
-                Become(&TThis::StateFunc);
+                    DCtx->HugeKeeperId, this->SelfId(), nullptr, 0));
+                this->Become(&TThis::StateFunc);
             }
 
             void Handle(TEvHugeStripeChunks::TPtr ev) {
                 StripeChunks = std::move(ev->Get()->StripeChunks);
-                Send(DCtx->SkeletonId, NActors::NewEvent<TEvTakeHullSnapshot>(false));
+                this->Send(DCtx->SkeletonId, NActors::NewEvent<TEvTakeHullSnapshot>(false));
             }
 
-            void Handle(TEvTakeHullSnapshotResult::TPtr ev) {
-                TDefragCalcStat calcStat(std::move(ev->Get()->Snap), DCtx->HugeBlobCtx, std::move(StripeChunks));
+            void Handle(typename TEvTakeHullSnapshotResult<TSstIndex>::TPtr ev) {
+                TDefragCalcStat<TSstIndex> calcStat(std::move(ev->Get()->Snap), DCtx->HugeBlobCtx, std::move(StripeChunks));
                 std::unique_ptr<TEvDefragStartQuantum> res;
                 if (calcStat.Scan(NDefrag::MaxSnapshotHoldDuration)) {
                     YDB_LOG_ERROR_COMP(BS_VDISK_DEFRAG, VDISKP(DCtx->VCtx->VDiskLogPrefix, "scan timed out"),
@@ -215,7 +222,7 @@ namespace NKikimr {
                             {"marker", "BSVDD10"},
                             {"spaceCouldBeFreedViaCompaction", spaceCouldBeFreedViaCompaction},
                             {"garbageThresholdToRunCompaction", garbageThresholdToRunCompaction});
-                        Send(CompactionManagerId, NActors::NewEvent<TEvStartCompactionFromDefrag>());
+                        this->Send(CompactionManagerId, NActors::NewEvent<TEvStartCompactionFromDefrag>());
                     }
 
                     // check if we need to run defragmentation
@@ -237,19 +244,19 @@ namespace NKikimr {
                 if (!res) {
                     res = NActors::MakeEventUnique<TEvDefragStartQuantum>(TChunksToDefrag());
                 }
-                Send(ParentId, res.release());
-                PassAway();
+                this->Send(ParentId, res.release());
+                this->PassAway();
             }
 
             void PassAway() override {
                 YDB_LOG_DEBUG_COMP(BS_VDISK_DEFRAG, VDISKP(DCtx->VCtx->VDiskLogPrefix, "PassAway"),
                     {"marker", "BSVDD02"});
-                TActorBootstrapped::PassAway();
+                TActorBootstrapped<TDefragPlannerActor>::PassAway();
             }
 
             STRICT_STFUNC(StateFunc,
                 hFunc(TEvHugeStripeChunks, Handle);
-                hFunc(TEvTakeHullSnapshotResult, Handle);
+                hTemplFunc(TEvTakeHullSnapshotResult<TSstIndex>, Handle);
                 cFunc(TEvents::TSystem::Poison, PassAway);
             )
         };
@@ -268,7 +275,7 @@ namespace NKikimr {
             Y_VERIFY_S(ev->Sender == PlannerId, DCtx->VCtx->VDiskLogPrefix);
             PlannerId = {};
             if (ev->Get()->ChunksToDefrag) {
-                ctx.Send(IEventHandle::Create(DefragActorId, SelfId(), ev->ReleaseBase().Release()));
+                ctx.Send(IEventHandle::Create(DefragActorId, this->SelfId(), ev->ReleaseBase().Release()));
             } else {
                 ctx.Schedule(GeneratePause(), NActors::NewEvent<TEvents::TEvWakeup>());
             }
@@ -276,7 +283,7 @@ namespace NKikimr {
 
         void Bootstrap(const TActorContext &ctx) {
             CompactionManagerId = RunInBatchPool(ctx, new TDefragCompactionManager(DCtx));
-            Become(&TThis::StateFunc, ctx, TDuration::FromValue(RandomNumber<ui64>(PauseMin.GetValue() + 1)), NActors::NewEvent<TEvents::TEvWakeup>());
+            this->Become(&TThis::StateFunc, ctx, TDuration::FromValue(RandomNumber<ui64>(PauseMin.GetValue() + 1)), NActors::NewEvent<TEvents::TEvWakeup>());
         }
 
         void Die(const TActorContext& ctx) override {
@@ -286,7 +293,7 @@ namespace NKikimr {
             if (CompactionManagerId) {
                 ctx.Send(IEventHandle::Create(TEvents::TSystem::Poison, 0, CompactionManagerId, {}, nullptr, 0));
             }
-            TActorBootstrapped::Die(ctx);
+            TActorBootstrapped<TDefragLocalScheduler>::Die(ctx);
         }
 
         STRICT_STFUNC(StateFunc,
@@ -302,7 +309,7 @@ namespace NKikimr {
         }
 
         TDefragLocalScheduler(const std::shared_ptr<TDefragCtx> &dCtx, const TActorId &defragActorId)
-            : TActorBootstrapped<TDefragLocalScheduler>()
+            : TActorBootstrapped<TDefragLocalScheduler<TSstIndex>>()
             , DCtx(dCtx)
             , DefragActorId(defragActorId)
         {}
@@ -311,8 +318,11 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TDefragActor
     ////////////////////////////////////////////////////////////////////////////
-    class TDefragActor : public TActorBootstrapped<TDefragActor>
+    template <class TSstIndex>
+    class TDefragActor : public TActorBootstrapped<TDefragActor<TSstIndex>>
     {
+        using TThis = TDefragActor;
+
         // defrag statistics
         using TStat = TEvDefragQuantumResult::TStat;
 
@@ -374,18 +384,18 @@ namespace NKikimr {
             }
             ++TotalDefragRuns;
             InProgress = true;
-            ActiveActors.Insert(ctx.Register(CreateDefragQuantumActor(DCtx, GInfo->GetVDiskId(DCtx->VCtx->ShortSelfVDisk), chunksToDefrag)), __FILE__, __LINE__, ctx,
+            ActiveActors.Insert(ctx.Register(CreateDefragQuantumActor<TSstIndex>(DCtx, GInfo->GetVDiskId(DCtx->VCtx->ShortSelfVDisk), chunksToDefrag)), __FILE__, __LINE__, ctx,
                 NKikimrServices::BLOBSTORAGE);
         }
 
         void Bootstrap(const TActorContext &ctx) {
             // create a local scheduler for defrag
             if (DCtx->RunDefragBySchedule) {
-                auto scheduler = std::make_unique<TDefragLocalScheduler>(DCtx, ctx.SelfID);
+                auto scheduler = std::make_unique<TDefragLocalScheduler<TSstIndex>>(DCtx, ctx.SelfID);
                 auto aid = ctx.Register(scheduler.release());
                 ActiveActors.Insert(aid, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
             }
-            Become(&TThis::StateFunc);
+            this->Become(&TThis::StateFunc);
         }
 
         void Handle(TEvDefragQuantumResult::TPtr &ev, const TActorContext &ctx) {
@@ -416,16 +426,16 @@ namespace NKikimr {
                     for (const auto& x : task.Stat.FreedChunks) {
                         reply->Record.MutableFreedChunks()->Add(x.ChunkId);
                     }
-                    Send(ev->Sender, reply.release());
+                    this->Send(ev->Sender, reply.release());
                     return task.Stat.Eof || !record.GetFull();
                 },
                 [&](TEvDefragStartQuantum::TPtr& ev) {
-                    Send(ev->Sender, new TEvBlobStorage::TEvVDefragResult);
+                    this->Send(ev->Sender, NActors::NewEvent<TEvBlobStorage::TEvVDefragResult>());
                     return true; // this is always final quantum
                 },
                 [&](TEvHullShredDefrag::TPtr& ev) {
                     if (mstat.Eof) {
-                        Send(ev->Sender, NActors::NewEvent<TEvHullShredDefragResult>(), 0, ev->Cookie);
+                        this->Send(ev->Sender, NActors::NewEvent<TEvHullShredDefragResult>(), 0, ev->Cookie);
                         return true;
                     } else {
                         return false;
@@ -453,7 +463,7 @@ namespace NKikimr {
 
         void Die(const TActorContext& ctx) override {
             ActiveActors.KillAndClear(ctx);
-            TActorBootstrapped::Die(ctx);
+            TActorBootstrapped<TDefragActor>::Die(ctx);
         }
 
         void Handle(TEvVGenerationChange::TPtr &ev, const TActorContext &ctx) {
@@ -599,7 +609,7 @@ namespace NKikimr {
         }
 
         TDefragActor(const std::shared_ptr<TDefragCtx> &dCtx, const TIntrusivePtr<TBlobStorageGroupInfo> &info)
-            : TActorBootstrapped<TDefragActor>()
+            : TActorBootstrapped<TDefragActor<TSstIndex>>()
             , DCtx(dCtx)
             , GInfo(info)
         {}
@@ -609,8 +619,15 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // CreateDefragActor
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor* CreateDefragActor(const std::shared_ptr<TDefragCtx> &dCtx, const TIntrusivePtr<TBlobStorageGroupInfo> &info) {
-        return new TDefragActor(dCtx, info);
+        return new TDefragActor<TSstIndex>(dCtx, info);
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor* CreateDefragActor<TSstIndex>(const std::shared_ptr<TDefragCtx> &dCtx, \
+        const TIntrusivePtr<TBlobStorageGroupInfo> &info);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

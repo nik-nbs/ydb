@@ -78,7 +78,6 @@ namespace NKikimr {
                 nullptr, // PDiskCtx
                 hugeBlobCtx,
                 4097,
-                nullptr,
                 info,
                 TActorId(),
                 vdiskCfg,

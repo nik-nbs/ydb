@@ -1,4 +1,5 @@
 #include "query_base.h"
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/blobstorage/base/blobstorage_checksum.h>
 #include <ydb/core/blobstorage/vdisk/common/vdisk_query_result.h>
 #include <ydb/core/blobstorage/vdisk/scrub/restore_corrupted_blob_actor.h>
@@ -10,8 +11,17 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelIndexExtremeQueryViaBatcherBase
     ////////////////////////////////////////////////////////////////////////////
-    class TLevelIndexExtremeQueryViaBatcherBase : public TLevelIndexQueryBase {
+    template <class TSstIndex>
+    class TLevelIndexExtremeQueryViaBatcherBase : public TLevelIndexQueryBase<TSstIndex> {
     protected:
+        using TBase = TLevelIndexQueryBase<TSstIndex>;
+        using TBase::QueryCtx;
+        using TBase::LogoBlobsSnapshot;
+        using TBase::BarriersEssence;
+        using TBase::Record;
+        using TBase::PrepareBarriers;
+        using TForwardIterator = typename TLogoBlobsSnapshot<TSstIndex>::TForwardIterator;
+
         struct TQuery {
             TLogoBlobID LogoBlobID;
             ui32 PartId;
@@ -30,7 +40,7 @@ namespace NKikimr {
             {}
         };
 
-        std::unique_ptr<TLogoBlobsSnapshot::TForwardIterator> ForwardIt;
+        std::unique_ptr<TForwardIterator> ForwardIt;
         TVector<TQuery> Queries;
 
         TQuery *FetchNextQuery() {
@@ -56,7 +66,7 @@ namespace NKikimr {
         void Prepare() {
             Y_ABORT_UNLESS(Record.ExtremeQueriesSize() > 0);
             // initialize ForwardIt with a delay to avoid work in constructor
-            ForwardIt = std::make_unique<TLogoBlobsSnapshot::TForwardIterator>(QueryCtx->HullCtx, &LogoBlobsSnapshot);
+            ForwardIt = std::make_unique<TForwardIterator>(QueryCtx->HullCtx, &LogoBlobsSnapshot);
             Queries.reserve(Record.ExtremeQueriesSize());
             PrepareBarriers();
         }
@@ -71,12 +81,12 @@ namespace NKikimr {
         TLevelIndexExtremeQueryViaBatcherBase(
                 std::shared_ptr<TQueryCtx> &queryCtx,
                 const TActorId &parentId,
-                THullQuerySnap &&querySnap,
+                THullQuerySnap<TSstIndex> &&querySnap,
                 TEvBlobStorage::TEvVGet::TPtr &ev,
                 std::unique_ptr<TEvBlobStorage::TEvVGetResult> result,
                 TActorId replSchedulerId,
                 const char* name)
-            : TLevelIndexQueryBase(queryCtx, parentId, std::move(querySnap),
+            : TBase(queryCtx, parentId, std::move(querySnap),
                     ev, std::move(result), replSchedulerId, name)
         {}
     };
@@ -84,16 +94,34 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelIndexExtremeQueryViaBatcherIndexOnly
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     class TLevelIndexExtremeQueryViaBatcherIndexOnly :
-            public TLevelIndexExtremeQueryViaBatcherBase,
-            public TActorBootstrapped<TLevelIndexExtremeQueryViaBatcherIndexOnly> {
+            public TLevelIndexExtremeQueryViaBatcherBase<TSstIndex>,
+            public TActorBootstrapped<TLevelIndexExtremeQueryViaBatcherIndexOnly<TSstIndex>> {
 
+        using TBase = TLevelIndexExtremeQueryViaBatcherBase<TSstIndex>;
         using TIndexRecordMerger = ::NKikimr::TIndexRecordMerger<TKeyLogoBlob, TMemRecLogoBlob>;
-        friend class TLevelIndexQueryBase;
+        friend class TLevelIndexQueryBase<TSstIndex>;
         TIndexRecordMerger Merger;
 
         friend class TActorBootstrapped<TLevelIndexExtremeQueryViaBatcherIndexOnly>;
-        friend class TLevelIndexExtremeQueryViaBatcherBase;
+        friend class TLevelIndexExtremeQueryViaBatcherBase<TSstIndex>;
+
+        using TBase::QueryCtx;
+        using TBase::BarriersEssence;
+        using TBase::BatcherCtx;
+        using TBase::ShowInternals;
+        using TBase::Result;
+        using TBase::ResultSize;
+        using TBase::Span;
+        using TBase::SendResponseAndDie;
+        using TBase::PDiskPriority;
+        using TBase::IsRepl;
+        using TBase::ForwardIt;
+        using TBase::FetchNextQuery;
+        using TBase::Prepare;
+        using TBase::IsBlobDeleted;
+        using typename TBase::TQuery;
 
         void Bootstrap(const TActorContext &ctx) {
             Prepare();
@@ -151,11 +179,11 @@ namespace NKikimr {
         TLevelIndexExtremeQueryViaBatcherIndexOnly(
                 std::shared_ptr<TQueryCtx> &queryCtx,
                 const TActorId &parentId,
-                THullQuerySnap &&querySnap,
+                THullQuerySnap<TSstIndex> &&querySnap,
                 TEvBlobStorage::TEvVGet::TPtr &ev,
                 std::unique_ptr<TEvBlobStorage::TEvVGetResult> result,
                 TActorId replSchedulerId)
-            : TLevelIndexExtremeQueryViaBatcherBase(queryCtx, parentId, std::move(querySnap),
+            : TBase(queryCtx, parentId, std::move(querySnap),
                     ev, std::move(result), replSchedulerId,
                     "VDisk.LevelIndexExtremeQueryViaBatcherIndexOnly")
             , TActorBootstrapped<TLevelIndexExtremeQueryViaBatcherIndexOnly>()
@@ -166,15 +194,33 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelIndexExtremeQueryViaBatcherMergeData
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     class TLevelIndexExtremeQueryViaBatcherMergeData :
-            public TLevelIndexExtremeQueryViaBatcherBase,
-            public TActorBootstrapped<TLevelIndexExtremeQueryViaBatcherMergeData>
+            public TLevelIndexExtremeQueryViaBatcherBase<TSstIndex>,
+            public TActorBootstrapped<TLevelIndexExtremeQueryViaBatcherMergeData<TSstIndex>>
     {
-
+        using TThis = TLevelIndexExtremeQueryViaBatcherMergeData;
+        using TBase = TLevelIndexExtremeQueryViaBatcherBase<TSstIndex>;
         typedef ::NKikimr::TRecordMergerCallback<TKeyLogoBlob, TMemRecLogoBlob, TReadBatcher> TRecordMergerCallback;
         friend class TActorBootstrapped<TLevelIndexExtremeQueryViaBatcherMergeData>;
-        friend class TLevelIndexExtremeQueryViaBatcherBase;
-        friend class TLevelIndexQueryBase;
+        friend class TLevelIndexExtremeQueryViaBatcherBase<TSstIndex>;
+        friend class TLevelIndexQueryBase<TSstIndex>;
+
+        using TBase::QueryCtx;
+        using TBase::BarriersEssence;
+        using TBase::BatcherCtx;
+        using TBase::ShowInternals;
+        using TBase::Result;
+        using TBase::ResultSize;
+        using TBase::Span;
+        using TBase::SendResponseAndDie;
+        using TBase::PDiskPriority;
+        using TBase::IsRepl;
+        using TBase::ForwardIt;
+        using TBase::FetchNextQuery;
+        using TBase::Prepare;
+        using TBase::IsBlobDeleted;
+        using typename TBase::TQuery;
 
         const TBlobStorageGroupType GType;
         TReadBatcher Batcher;
@@ -371,10 +417,10 @@ namespace NKikimr {
                 ? quoter->Take(now, Result->CalculateSerializedSizeCached())
                 : TDuration::Zero();
             if (duration != TDuration::Zero()) {
-                Schedule(duration, NActors::NewEvent<TEvents::TEvWakeup>());
+                this->Schedule(duration, NActors::NewEvent<TEvents::TEvWakeup>());
                 const auto deltaMicrosec = quoter->MergeThrottledIntervalAndGetDeltaMicrosec(now, duration);
                 QueryCtx->ReplMonGroup.ReplNodeResponseThrottledMicroseconds() += deltaMicrosec;
-                Become(&TThis::StateFunc);
+                this->Become(&TThis::StateFunc);
             } else {
                 SendResponse(ctx);
             }
@@ -430,7 +476,7 @@ namespace NKikimr {
                 } else {
                     Finish(ctx);
                 }
-                Become(&TThis::StateFunc);
+                this->Become(&TThis::StateFunc);
             }
 
             BarriersEssence.Reset();
@@ -440,7 +486,7 @@ namespace NKikimr {
             Y_UNUSED(ev);
             ActiveActors.KillAndClear(ctx);
             Span.EndError("TEvPoisonPill");
-            Die(ctx);
+            this->Die(ctx);
         }
 
         STRICT_STFUNC(StateFunc,
@@ -458,11 +504,11 @@ namespace NKikimr {
         TLevelIndexExtremeQueryViaBatcherMergeData(
                 std::shared_ptr<TQueryCtx> &queryCtx,
                 const TActorId &parentId,
-                THullQuerySnap &&querySnap,
+                THullQuerySnap<TSstIndex> &&querySnap,
                 TEvBlobStorage::TEvVGet::TPtr &ev,
                 std::unique_ptr<TEvBlobStorage::TEvVGetResult> result,
                 TActorId replSchedulerId)
-            : TLevelIndexExtremeQueryViaBatcherBase(queryCtx, parentId, std::move(querySnap),
+            : TBase(queryCtx, parentId, std::move(querySnap),
                     ev, std::move(result), replSchedulerId,
                     "VDisk.LevelIndexExtremeQueryViaBatcherMergeData")
             , TActorBootstrapped<TLevelIndexExtremeQueryViaBatcherMergeData>()
@@ -476,20 +522,28 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // CreateLevelIndexExtremeQueryActor
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor *CreateLevelIndexExtremeQueryActor(
                     std::shared_ptr<TQueryCtx> &queryCtx,
                     const TActorId &parentId,
-                    THullQuerySnap &&querySnap,
+                    THullQuerySnap<TSstIndex> &&querySnap,
                     TEvBlobStorage::TEvVGet::TPtr &ev,
                     std::unique_ptr<TEvBlobStorage::TEvVGetResult> result,
                     TActorId replSchedulerId) {
         const bool indexOnly = ev->Get()->Record.GetIndexOnly();
         if (indexOnly)
-            return new TLevelIndexExtremeQueryViaBatcherIndexOnly(queryCtx, parentId, std::move(querySnap), ev,
+            return new TLevelIndexExtremeQueryViaBatcherIndexOnly<TSstIndex>(queryCtx, parentId, std::move(querySnap), ev,
                     std::move(result), replSchedulerId);
         else
-            return new TLevelIndexExtremeQueryViaBatcherMergeData(queryCtx, parentId, std::move(querySnap), ev,
+            return new TLevelIndexExtremeQueryViaBatcherMergeData<TSstIndex>(queryCtx, parentId, std::move(querySnap), ev,
                     std::move(result), replSchedulerId);
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor *CreateLevelIndexExtremeQueryActor<TSstIndex>(std::shared_ptr<TQueryCtx>&, const TActorId&, \
+        THullQuerySnap<TSstIndex>&&, TEvBlobStorage::TEvVGet::TPtr&, std::unique_ptr<TEvBlobStorage::TEvVGetResult>, \
+        TActorId);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

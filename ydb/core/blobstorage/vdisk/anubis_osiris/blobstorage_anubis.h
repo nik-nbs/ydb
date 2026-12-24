@@ -64,6 +64,7 @@ namespace NKikimr {
     // needed anymore
     ////////////////////////////////////////////////////////////////////////////
     struct THullCtx;
+    template <class TSstIndex>
     IActor* CreateAnubis(const TIntrusivePtr<THullCtx> &hullCtx,
                          const TIntrusivePtr<TBlobStorageGroupInfo> &ginfo,
                          const TActorId &parentId,

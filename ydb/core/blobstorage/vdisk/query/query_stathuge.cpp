@@ -3,6 +3,7 @@
 #include <ydb/core/blobstorage/vdisk/common/vdisk_hugeblobctx.h>
 #include <ydb/core/blobstorage/vdisk/common/vdisk_response.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/hull_ds_all_snap.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 
 using namespace NKikimrServices;
 
@@ -12,7 +13,10 @@ namespace NKikimr {
     // THugeStatActor
     // Output info about given TabletId
     ////////////////////////////////////////////////////////////////////////////
-    class THugeStatActor : public TActorBootstrapped<THugeStatActor> {
+    template <class TSstIndex>
+    class THugeStatActor : public TActorBootstrapped<THugeStatActor<TSstIndex>> {
+        using TThis = THugeStatActor;
+        using TActor = TActorBootstrapped<THugeStatActor<TSstIndex>>;
         friend class TActorBootstrapped<TThis>;
 
         void Bootstrap(const TActorContext &ctx) {
@@ -38,11 +42,11 @@ namespace NKikimr {
                 TIntrusivePtr<THullCtx> hullCtx,
                 const std::shared_ptr<THugeBlobCtx> &hugeBlobCtx,
                 const TActorId &parentId,
-                TLogoBlobsSnapshot &&logoBlobsSnap,
+                TLogoBlobsSnapshot<TSstIndex> &&logoBlobsSnap,
                 TEvBlobStorage::TEvVDbStat::TPtr &ev,
                 std::unique_ptr<TEvBlobStorage::TEvVDbStatResult> result)
-            : TActorBootstrapped<THugeStatActor>()
-            , HullCtx(std::move(hullCtx))
+            : TActor()
+            , HullCtx(hullCtx)
             , HugeBlobCtx(hugeBlobCtx)
             , ParentId(parentId)
             , LogoBlobsSnap(std::move(logoBlobsSnap))
@@ -51,24 +55,19 @@ namespace NKikimr {
         {}
 
     private:
-        // class aggregates info about LogoBlobs
-        class TAggr;
-
         TIntrusivePtr<THullCtx> HullCtx;
         std::shared_ptr<THugeBlobCtx> HugeBlobCtx;
         const TActorId ParentId;
-        TLogoBlobsSnapshot LogoBlobsSnap;
+        TLogoBlobsSnapshot<TSstIndex> LogoBlobsSnap;
         TEvBlobStorage::TEvVDbStat::TPtr Ev;
         std::unique_ptr<TEvBlobStorage::TEvVDbStatResult> Result;
     };
 
     ////////////////////////////////////////////////////////////////////////////
-    // THugeStatActor::TAggr
+    // THugeStatAggr -- aggregates info about LogoBlobs
     ////////////////////////////////////////////////////////////////////////////
-    class THugeStatActor::TAggr {
+    class THugeStatAggr {
     public:
-        using TLevelSegment = ::NKikimr::TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>;
-        using TLevelSstPtr = typename TLevelSegment::TLevelSstPtr;
 
     private:
         // Info gathered per chunk
@@ -349,7 +348,7 @@ namespace NKikimr {
         TChunksMap ChunksMap;
 
     public:
-        TAggr(IOutputStream &str, const std::shared_ptr<THugeBlobCtx> &hugeBlobCtx, bool pretty, ui32 chunkSize)
+        THugeStatAggr(IOutputStream &str, const std::shared_ptr<THugeBlobCtx> &hugeBlobCtx, bool pretty, ui32 chunkSize)
             : ChunksMap(str, hugeBlobCtx, pretty, chunkSize)
         {}
 
@@ -361,6 +360,7 @@ namespace NKikimr {
             Update(memRec, nullptr);
         }
 
+        template <class TLevelSstPtr>
         void UpdateLevel(const TLevelSstPtr &sstPtr,
                          const TKeyLogoBlob &key,
                          const TMemRecLogoBlob &memRec) {
@@ -386,23 +386,32 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // THugeStatActor::CalculateUsedHugeChunks
     ////////////////////////////////////////////////////////////////////////////
-    void THugeStatActor::CalculateUsedHugeChunks(IOutputStream &str, bool pretty) {
-        TAggr aggr(str, HugeBlobCtx, pretty, HullCtx->ChunkSize);
+    template <class TSstIndex>
+    void THugeStatActor<TSstIndex>::CalculateUsedHugeChunks(IOutputStream &str, bool pretty) {
+        THugeStatAggr aggr(str, HugeBlobCtx, pretty, HullCtx->ChunkSize);
         TraverseDbWithoutMerge(HullCtx, &aggr, std::move(LogoBlobsSnap));
     }
 
     ////////////////////////////////////////////////////////////////////////////
     // CreateHugeStatActor
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor *CreateHugeStatActor(
             TIntrusivePtr<THullCtx> hullCtx,
             const std::shared_ptr<THugeBlobCtx> &hugeBlobCtx,
             const TActorId &parentId,
-            TLogoBlobsSnapshot &&logoBlobsSnap,
+            TLogoBlobsSnapshot<TSstIndex> &&logoBlobsSnap,
             TEvBlobStorage::TEvVDbStat::TPtr &ev,
             std::unique_ptr<TEvBlobStorage::TEvVDbStatResult> result) {
-        return new THugeStatActor(std::move(hullCtx), hugeBlobCtx, parentId, std::move(logoBlobsSnap),
+        return new THugeStatActor<TSstIndex>(std::move(hullCtx), hugeBlobCtx, parentId, std::move(logoBlobsSnap),
             ev, std::move(result));
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor *CreateHugeStatActor<TSstIndex>(TIntrusivePtr<THullCtx>, const std::shared_ptr<THugeBlobCtx>&, \
+        const TActorId&, TLogoBlobsSnapshot<TSstIndex>&&, TEvBlobStorage::TEvVDbStat::TPtr&, \
+        std::unique_ptr<TEvBlobStorage::TEvVDbStatResult>);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

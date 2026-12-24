@@ -3,7 +3,9 @@
 #include "blobstorage_replbroker.h"
 #include "blobstorage_replproxy.h"
 #include "blobstorage_replrecoverymachine.h"
+#include "blobstorage_hullrepljob.h"
 #include <ydb/core/blobstorage/vdisk/hulldb/bulksst_add/hulldb_bulksst_add.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/blobstorage/vdisk/common/vdisk_private_events.h>
 #include <ydb/core/blobstorage/groupinfo/blobstorage_groupinfo_partlayout.h>
 #include <ydb/core/blobstorage/backpressure/queue_backpressure_client.h>
@@ -42,7 +44,15 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // THullReplPlannerActor
     ////////////////////////////////////////////////////////////////////////////
-    class THullReplPlannerActor : public TActorBootstrapped<THullReplPlannerActor> {
+    template <class TSstIndex>
+    class THullReplPlannerActor : public TActorBootstrapped<THullReplPlannerActor<TSstIndex>> {
+        using TBase = TActorBootstrapped<THullReplPlannerActor<TSstIndex>>;
+        using TThis = THullReplPlannerActor;
+        using TBase::Send;
+        using TBase::Become;
+        using TBase::PassAway;
+        using TIndexForwardIterator = typename TLogoBlobsSnapshot<TSstIndex>::TIndexForwardIterator;
+
         std::unique_ptr<TRecoveryMachine> RecoveryMachine;
         std::shared_ptr<TReplCtx> ReplCtx;
         TIntrusivePtr<TBlobStorageGroupInfo> GInfo;
@@ -75,7 +85,7 @@ namespace NKikimr {
             Become(&TThis::StateFunc);
         }
 
-        void Handle(TEvTakeHullSnapshotResult::TPtr ev) {
+        void Handle(typename TEvTakeHullSnapshotResult<TSstIndex>::TPtr ev) {
             auto& snap = ev->Get()->Snap;
             const bool allowKeepFlags = snap.HullCtx->AllowKeepFlags;
 
@@ -83,7 +93,7 @@ namespace NKikimr {
             auto barriers = snap.BarriersSnap.CreateEssence(snap.HullCtx);
 
             // create iterator for the logoblobs metabase
-            TLogoBlobsSnapshot::TIndexForwardIterator it(snap.HullCtx, &snap.LogoBlobsSnap);
+            TIndexForwardIterator it(snap.HullCtx, &snap.LogoBlobsSnap);
             bool eof = false;
             const ui64 plannedEndTime = GetCycleCountFast() + DurationToCycles(ReplCtx->VDiskCfg->ReplPlanQuantum);
             ui32 counter = 0;
@@ -185,7 +195,7 @@ namespace NKikimr {
             PassAway();
         }
 
-        bool ProcessItem(const TLogoBlobsSnapshot::TIndexForwardIterator& it,
+        bool ProcessItem(const TIndexForwardIterator& it,
                 TBarriersSnapshot::TBarriersEssence& barriers, bool allowKeepFlags) {
             // aliases for convenient access
             const TBlobStorageGroupInfo::TTopology& topology = *ReplCtx->VCtx->Top;
@@ -242,7 +252,7 @@ namespace NKikimr {
         }
 
         STRICT_STFUNC(StateFunc,
-            hFunc(TEvTakeHullSnapshotResult, Handle);
+            hTemplFunc(TEvTakeHullSnapshotResult<TSstIndex>, Handle);
             cFunc(TEvents::TSystem::Poison, PassAway);
         )
 
@@ -271,7 +281,15 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // THullReplJobActor
     ////////////////////////////////////////////////////////////////////////////
-    class THullReplJobActor : public TActorBootstrapped<THullReplJobActor> {
+    template <class TSstIndex>
+    class THullReplJobActor : public TActorBootstrapped<THullReplJobActor<TSstIndex>> {
+        using TBase = TActorBootstrapped<THullReplJobActor<TSstIndex>>;
+        using TThis = THullReplJobActor;
+        using TBase::Send;
+        using TBase::Become;
+        using TBase::SelfId;
+        using TBase::ActorContext;
+
     private:
         enum class EProcessQueueAction {
             Continue,
@@ -285,7 +303,8 @@ namespace NKikimr {
         const TLogoBlobID StartKey;
         TEvReplFinished::TInfoPtr ReplInfo;
         TRecoveryMachine::TRecoveredBlobsQueue RecoveryQueue;
-        TReplSstStreamWriter Writer;
+        TIntrusivePtr<THullDs<TSstIndex>> HullDs;
+        TReplSstStreamWriter<TSstIndex> Writer;
         bool RecoveryMachineFinished, WriterFinished;
         TTimeAccount TimeAccount;
         TActiveActors ActiveActors;
@@ -386,7 +405,7 @@ namespace NKikimr {
                 {"marker", "BSVR02"});
 
             TimeAccount.SetState(ETimeState::PREPARE_PLAN);
-            auto actor = std::make_unique<THullReplPlannerActor>(ReplCtx, GInfo, StartKey, ReplInfo, BlobsToReplicatePtr,
+            auto actor = std::make_unique<THullReplPlannerActor<TSstIndex>>(ReplCtx, GInfo, StartKey, ReplInfo, BlobsToReplicatePtr,
                 UnreplicatedBlobsPtr, std::move(MilestoneQueue));
             auto aid = RunInBatchPool(ActorContext(), actor.release());
             ActiveActors.Insert(aid, __FILE__, __LINE__, TActivationContext::AsActorContext(), NKikimrServices::BLOBSTORAGE);
@@ -650,23 +669,23 @@ namespace NKikimr {
 
         bool MergeIteration() {
             for (;;) {
-                const TReplSstStreamWriter::EState state = Writer.GetState();
+                const TReplSstStreamWriterBase::EState state = Writer.GetState();
                 const bool noWorkForWriter = RecoveryQueue.empty() || RecoveryQueue.front().IsHugeBlob;
-                if (state == TReplSstStreamWriter::EState::COLLECT) {
+                if (state == TReplSstStreamWriterBase::EState::COLLECT) {
                     Y_VERIFY_S(!WriterFinished, ReplCtx->VCtx->VDiskLogPrefix);
                     break;
-                } else if (state == TReplSstStreamWriter::EState::STOPPED && noWorkForWriter) {
+                } else if (state == TReplSstStreamWriterBase::EState::STOPPED && noWorkForWriter) {
                     break;
                 }
 
                 switch (state) {
-                    case TReplSstStreamWriter::EState::STOPPED:
+                    case TReplSstStreamWriterBase::EState::STOPPED:
                         Y_VERIFY_S(RecoveryQueue && !RecoveryQueue.front().IsHugeBlob && !WriterFinished,
                             ReplCtx->VCtx->VDiskLogPrefix);
                         Writer.Begin();
                         break;
 
-                    case TReplSstStreamWriter::EState::PDISK_MESSAGE_PENDING: {
+                    case TReplSstStreamWriterBase::EState::PDISK_MESSAGE_PENDING: {
                         // obtain pending message
                         std::unique_ptr<IEventBase> msg = Writer.GetPendingPDiskMsg();
 
@@ -690,27 +709,27 @@ namespace NKikimr {
                         break;
                     }
 
-                    case TReplSstStreamWriter::EState::NOT_READY:
+                    case TReplSstStreamWriterBase::EState::NOT_READY:
                         TimeAccount.SetState(ETimeState::PDISK_OP);
                         return false; // we can't proceed right now
 
-                    case TReplSstStreamWriter::EState::COLLECT:
+                    case TReplSstStreamWriterBase::EState::COLLECT:
                         Y_ABORT(); // should have exited a few lines above
 
-                    case TReplSstStreamWriter::EState::COMMIT_PENDING: {
+                    case TReplSstStreamWriterBase::EState::COMMIT_PENDING: {
                         // acquire commit message from writer and send to the level index actor, writer state will
                         // automatically switch to WAITING_FOR_COMMIT after this stage
                         auto msg = Writer.GetPendingCommitMsg();
                         msg->NotifyId = SelfId(); // receive notification after commit
                         TimeAccount.SetState(ETimeState::COMMIT);
-                        Send(ReplCtx->HullDs->LogoBlobs->LIActor, msg.release());
+                        Send(HullDs->LogoBlobs->LIActor, msg.release());
                         return false; // no further processing now
                     }
 
-                    case TReplSstStreamWriter::EState::WAITING_FOR_COMMIT:
+                    case TReplSstStreamWriterBase::EState::WAITING_FOR_COMMIT:
                         return false; // just waiting for something to happen
 
-                    case TReplSstStreamWriter::EState::ERROR:
+                    case TReplSstStreamWriterBase::EState::ERROR:
                         Y_ABORT("replication failed"); // FIXME: do something sane
 
                     default:
@@ -773,7 +792,7 @@ namespace NKikimr {
                 return true;
             }
 
-            if (!WriterFinished && Writer.GetState() != TReplSstStreamWriter::EState::STOPPED) {
+            if (!WriterFinished && Writer.GetState() != TReplSstStreamWriterBase::EState::STOPPED) {
                 YDB_LOG_DEBUG(VDISKP(ReplCtx->VCtx->VDiskLogPrefix, "finished writer"),
                     {"marker", "BSVR08"});
                 Writer.Finish();
@@ -789,7 +808,7 @@ namespace NKikimr {
                 return false;
             }
 
-            if (Writer.GetState() == TReplSstStreamWriter::EState::STOPPED) {
+            if (Writer.GetState() == TReplSstStreamWriterBase::EState::STOPPED) {
                 Y_VERIFY_S(RecoveryQueue.empty(), ReplCtx->VCtx->VDiskLogPrefix);
                 Finish();
                 return false;
@@ -943,9 +962,9 @@ namespace NKikimr {
                 }
 
                 switch (Writer.GetState()) {
-                    case TReplSstStreamWriter::EState::STOPPED:
+                    case TReplSstStreamWriterBase::EState::STOPPED:
                         return EProcessQueueAction::Restart;
-                    case TReplSstStreamWriter::EState::COLLECT:
+                    case TReplSstStreamWriterBase::EState::COLLECT:
                         break;
                     default:
                         Y_ABORT("unexpected State# %" PRIu32, static_cast<ui32>(Writer.GetState()));
@@ -958,7 +977,7 @@ namespace NKikimr {
                 }
 
                 // restart cycle if we have output data pending or something has changed
-                if (Writer.GetState() != TReplSstStreamWriter::EState::COLLECT) {
+                if (Writer.GetState() != TReplSstStreamWriterBase::EState::COLLECT) {
                     return EProcessQueueAction::Restart;
                 }
             }
@@ -1068,7 +1087,7 @@ namespace NKikimr {
                 Send(MakeBlobStorageReplBrokerID(), NActors::NewEvent<TEvPruneQueue>());
             }
             ActiveActors.KillAndClear(ActorContext());
-            TActorBootstrapped::PassAway();
+            TBase::PassAway();
         }
 
         void Handle(TEvReplInvoke::TPtr ev) {
@@ -1119,6 +1138,7 @@ namespace NKikimr {
 
         THullReplJobActor(
                 std::shared_ptr<TReplCtx> replCtx,
+                TIntrusivePtr<THullDs<TSstIndex>> hullDs,
                 const TActorId &parentId,
                 const TLogoBlobID &startKey,
                 TQueueActorMapPtr&& queueActorMapPtr,
@@ -1127,13 +1147,13 @@ namespace NKikimr {
                 const std::optional<std::pair<TVDiskID, TActorId>>& donor,
                 TUnreplicatedBlobRecords&& ubr,
                 TMilestoneQueue&& milestoneQueue)
-            : TActorBootstrapped<THullReplJobActor>()
-            , ReplCtx(std::move(replCtx))
+            : ReplCtx(std::move(replCtx))
             , GInfo(ReplCtx->GInfo) // it is safe to take it here
             , ParentId(parentId)
             , StartKey(startKey)
             , ReplInfo(new TEvReplFinished::TInfo())
-            , Writer(ReplCtx, ReplCtx->HullDs)
+            , HullDs(std::move(hullDs))
+            , Writer(ReplCtx, HullDs)
             , RecoveryMachineFinished(false)
             , WriterFinished(false)
             , HugeBlobsInFlight(0)
@@ -1167,8 +1187,10 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // CreateReplJobActor
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor *CreateReplJobActor(
             std::shared_ptr<TReplCtx> replCtx,
+            TIntrusivePtr<THullDs<TSstIndex>> hullDs,
             const TActorId &parentId,
             const TLogoBlobID &startKey,
             TQueueActorMapPtr queueActorMapPtr,
@@ -1178,9 +1200,16 @@ namespace NKikimr {
             TUnreplicatedBlobRecords&& ubr,
             TMilestoneQueue&& milestoneQueue)
     {
-        return new THullReplJobActor(std::move(replCtx), parentId, startKey, std::move(queueActorMapPtr),
+        return new THullReplJobActor<TSstIndex>(std::move(replCtx), std::move(hullDs), parentId, startKey, std::move(queueActorMapPtr),
             std::move(blobsToReplicatePtr), std::move(unreplicatedBlobsPtr), donor, std::move(ubr),
             std::move(milestoneQueue));
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor *CreateReplJobActor<TSstIndex>(std::shared_ptr<TReplCtx>, TIntrusivePtr<THullDs<TSstIndex>>, const TActorId&, const TLogoBlobID&, \
+        TQueueActorMapPtr, TBlobIdQueuePtr, TBlobIdQueuePtr, const std::optional<std::pair<TVDiskID, TActorId>>&, \
+        TUnreplicatedBlobRecords&&, TMilestoneQueue&&);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

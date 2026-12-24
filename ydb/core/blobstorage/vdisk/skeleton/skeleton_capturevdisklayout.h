@@ -2,14 +2,15 @@
 
 namespace NKikimr {
 
-    class TCaptureVDiskLayoutActor : public TActorBootstrapped<TCaptureVDiskLayoutActor> {
+    template <class TSstIndex>
+    class TCaptureVDiskLayoutActor : public TActorBootstrapped<TCaptureVDiskLayoutActor<TSstIndex>> {
         using TRes = TEvBlobStorage::TEvCaptureVDiskLayoutResult;
 
         TEvBlobStorage::TEvCaptureVDiskLayout::TPtr Ev;
-        THullDsSnap Snap;
+        THullDsSnap<TSstIndex> Snap;
 
     public:
-        TCaptureVDiskLayoutActor(TEvBlobStorage::TEvCaptureVDiskLayout::TPtr ev, THullDsSnap snap)
+        TCaptureVDiskLayoutActor(TEvBlobStorage::TEvCaptureVDiskLayout::TPtr ev, THullDsSnap<TSstIndex> snap)
             : Ev(ev)
             , Snap(std::move(snap))
         {}
@@ -68,7 +69,7 @@ namespace NKikimr {
 
             auto logoBlobsCallback = [&](const auto& sst, ui32 level) {
                 TMerger merger{*res, sst->AssignedSstId, level};
-                TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>::TMemIterator iter(sst.Get());
+                typename TLogoBlobsSst<TSstIndex>::TMemIterator iter(sst.Get());
                 for (iter.SeekToFirst(); iter.Valid();) {
                     iter.PutToMergerAndAdvance(&merger);
                 }
@@ -84,8 +85,8 @@ namespace NKikimr {
             TFreshDataSnapshot<TKeyLogoBlob, TMemRecLogoBlob>::TForwardIterator iter(Snap.HullCtx, &Snap.LogoBlobsSnap.FreshSnap);
             iter.Walk(TKeyLogoBlob::First(), &merger, [] (TKeyLogoBlob /*key*/, auto* /*merger*/) { return true; });
 
-            Send(Ev->Sender, res.release(), 0, Ev->Cookie);
-            PassAway();
+            this->Send(Ev->Sender, res.release(), 0, Ev->Cookie);
+            this->PassAway();
         }
     };
 

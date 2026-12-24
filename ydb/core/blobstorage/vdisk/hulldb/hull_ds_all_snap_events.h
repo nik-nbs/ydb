@@ -14,12 +14,13 @@ namespace NKikimr {
         {}
     };
 
+    template <class TSstIndex>
     struct TEvTakeHullSnapshotResult :
-        public TEventLocal<TEvTakeHullSnapshotResult, TEvBlobStorage::EvTakeHullSnapshotResult>
+        public TEventLocal<TEvTakeHullSnapshotResult<TSstIndex>, TEvBlobStorage::EvTakeHullSnapshotResult>
     {
-        THullDsSnap Snap;
+        THullDsSnap<TSstIndex> Snap;
 
-        explicit TEvTakeHullSnapshotResult(THullDsSnap&& snap)
+        explicit TEvTakeHullSnapshotResult(THullDsSnap<TSstIndex>&& snap)
             : Snap(std::move(snap))
         {}
     };

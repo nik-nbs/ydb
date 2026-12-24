@@ -30,6 +30,7 @@ namespace NKikimr {
     // and other declarations
     ///////////////////////////////////////////////////////////////////////////////////////////////////
     class TEmergencyQueue;
+    template <class TSstIndex>
     class THull;
     class TDynamicPDiskWeightsManager;
     class TPDiskCtx;
@@ -56,13 +57,14 @@ namespace NKikimr {
     // 2. Emergency queue -- we stop processing put messages until compaction if satisfaction rank
     //    becomes acceptable
     ///////////////////////////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     class TOverloadHandler {
     public:
         TOverloadHandler(
                 const TIntrusivePtr<TVDiskConfig> &vcfg,
                 const TIntrusivePtr<TVDiskContext> &vctx,
                 const TPDiskCtxPtr &pdiskCtx,
-                std::shared_ptr<THull> hull,
+                std::shared_ptr<THull<TSstIndex>> hull,
                 NMonGroup::TSkeletonOverloadGroup &&mon,
                 TVMovedPatchHandler &&vMovedPatch,
                 TVPatchStartHandler &&vPatchStart,
@@ -94,7 +96,7 @@ namespace NKikimr {
 
     private:
         TIntrusivePtr<TVDiskContext> VCtx;
-        std::shared_ptr<THull> Hull;
+        std::shared_ptr<THull<TSstIndex>> Hull;
         NMonGroup::TSkeletonOverloadGroup Mon;
         std::unique_ptr<TEmergencyQueue> EmergencyQueue;
         std::shared_ptr<TDynamicPDiskWeightsManager> DynamicPDiskWeightsManager;
