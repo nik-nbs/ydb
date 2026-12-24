@@ -95,6 +95,7 @@ struct TEnvironmentSetup {
         // Global blob_storage_config knob. Unset stays unset, so the flag alone leaves the size-class heap.
         const std::optional<ui32> VDiskHeapAllocatorNumLeadingDisks = std::nullopt;
         const std::optional<ui32> VDiskFreshLogoBlobBTreeNumLeadingDisks = std::nullopt;
+        const std::optional<NKikimrConfig::TBlobStorageConfig::EVDiskLogoBlobSstIndexForm> VDiskLogoBlobSstIndexForm = std::nullopt;
         // number of nodes listed in the initial config of automatically bootstrapped cluster (all of them, if zero);
         // nodes not listed there are not started until the test adds them to the config, see ConfiguredNodeCount
         const ui32 InitialConfiguredNodeCount = 0;
@@ -585,6 +586,9 @@ config:
                 if (Settings.VDiskHeapAllocatorNumLeadingDisks) {
                     config->BlobStorageConfig->SetVDiskHeapAllocatorNumLeadingDisks(
                         *Settings.VDiskHeapAllocatorNumLeadingDisks);
+                }
+                if (Settings.VDiskLogoBlobSstIndexForm) {
+                    config->BlobStorageConfig->SetVDiskLogoBlobSstIndexForm(*Settings.VDiskLogoBlobSstIndexForm);
                 }
                 if (Settings.VDiskFreshLogoBlobBTreeNumLeadingDisks) {
                     config->BlobStorageConfig->SetVDiskFreshLogoBlobBTreeNumLeadingDisks(

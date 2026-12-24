@@ -3,8 +3,8 @@
 
 namespace NKikimr {
 
-    template <class TKey, class TMemRec>
-    void TLevelSlice<TKey, TMemRec>::OutputHtml(IOutputStream &str) const {
+    template <class TKey, class TMemRec, class TSstIndex>
+    void TLevelSlice<TKey, TMemRec, TSstIndex>::OutputHtml(IOutputStream &str) const {
         TIdxDiskPlaceHolder::TInfo sum;
         HTML(str) {
             TABLE_CLASS ("table table-condensed") {
@@ -59,8 +59,8 @@ namespace NKikimr {
     }
 
 
-    template <class TKey, class TMemRec>
-    void TLevelSlice<TKey, TMemRec>::OutputProto(google::protobuf::RepeatedPtrField<NKikimrVDisk::LevelStat> *rows) const {
+    template <class TKey, class TMemRec, class TSstIndex>
+    void TLevelSlice<TKey, TMemRec, TSstIndex>::OutputProto(google::protobuf::RepeatedPtrField<NKikimrVDisk::LevelStat> *rows) const {
 
         if (!Level0.Empty()) {
             Level0.OutputProto(rows);
@@ -74,11 +74,15 @@ namespace NKikimr {
         }
     }
 
-    template struct TLevelSlice<TKeyLogoBlob, TMemRecLogoBlob>;
+    template struct TLevelSlice<TKeyLogoBlob, TMemRecLogoBlob, TSplitLogoBlobSstIndex>;
+    template struct TLevelSlice<TKeyLogoBlob, TMemRecLogoBlob, TStepLowLogoBlobSstIndex>;
+    template struct TLevelSlice<TKeyLogoBlob, TMemRecLogoBlob, TPackedLogoBlobSstIndex>;
     template struct TLevelSlice<TKeyBarrier, TMemRecBarrier>;
     template struct TLevelSlice<TKeyBlock, TMemRecBlock>;
 
-    template class TLevelSliceSnapshot<TKeyLogoBlob, TMemRecLogoBlob>;
+    template class TLevelSliceSnapshot<TKeyLogoBlob, TMemRecLogoBlob, TSplitLogoBlobSstIndex>;
+    template class TLevelSliceSnapshot<TKeyLogoBlob, TMemRecLogoBlob, TStepLowLogoBlobSstIndex>;
+    template class TLevelSliceSnapshot<TKeyLogoBlob, TMemRecLogoBlob, TPackedLogoBlobSstIndex>;
     template class TLevelSliceSnapshot<TKeyBarrier, TMemRecBarrier>;
     template class TLevelSliceSnapshot<TKeyBlock, TMemRecBlock>;
 

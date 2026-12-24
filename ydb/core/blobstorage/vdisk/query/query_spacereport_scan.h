@@ -60,10 +60,10 @@ namespace NKikimr::NVDiskSpaceReport {
         ui64 StripedBytes = 0;
         ui64 StructuralMetadataBytes = 0;
 
-        template <class TKey, class TMemRec>
+        template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
         void AddIfLastKey(
                 const TKey& key,
-                const TLevelSegment<TKey, TMemRec>* sst,
+                const TLevelSegment<TKey, TMemRec, TSstIndex>* sst,
                 ui32 appendBlockSize)
         {
             if (!sst) {
@@ -156,12 +156,24 @@ namespace NKikimr::NVDiskSpaceReport {
             const TKeyLogoBlob& key,
             ui64 lsn);
 
+        template <class TSstIndex>
+        void AddFromSegment(
+                const TMemRecLogoBlob& memRec,
+                const TDiskPart* outbound,
+                const TKeyLogoBlob& key,
+                ui64 circaLsn,
+                const TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>* sst)
+        {
+            AddFromSegment(memRec, outbound, key, circaLsn, nullptr);
+            Conclusion.PhysicalSsts.AddIfLastKey(key, sst, AppendBlockSize);
+        }
+
         void AddFromSegment(
             const TMemRecLogoBlob& memRec,
             const TDiskPart* outbound,
             const TKeyLogoBlob& key,
             ui64 circaLsn,
-            const TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>* sst);
+            std::nullptr_t);
 
         static constexpr bool HaveToMergeData() {
             return false;
@@ -199,8 +211,7 @@ namespace NKikimr::NVDiskSpaceReport {
             const TMemRecLogoBlob& memRec,
             const TDiskPart* outbound,
             const TKeyLogoBlob& key,
-            ui64 circaLsn,
-            const TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>* sst);
+            ui64 circaLsn);
         void RecordMemParts(const TMemRecLogoBlob& memRec);
         void RecordInplacedData(
             const TMemRecLogoBlob& memRec,
@@ -300,7 +311,7 @@ namespace NKikimr::NVDiskSpaceReport {
             CheckKey(key);
             IndexMerger.AddFromSegment(memRec, outbound, key, circaLsn, sst);
             ++PhysicalSstRecords;
-            PhysicalSsts.template AddIfLastKey<TKey, TMemRec>(key, sst, AppendBlockSize);
+            PhysicalSsts.AddIfLastKey(key, sst, AppendBlockSize);
         }
 
         static constexpr bool HaveToMergeData() {

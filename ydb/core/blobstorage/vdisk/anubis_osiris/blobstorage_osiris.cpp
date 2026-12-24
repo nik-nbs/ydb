@@ -4,6 +4,7 @@
 #include <ydb/core/blobstorage/groupinfo/blobstorage_groupinfo_sets.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/hull_ds_all_snap_events.h>
 #include <ydb/core/protos/blobstorage.pb.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 
 #include <optional>
 
@@ -39,9 +40,10 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TSaviour
     ////////////////////////////////////////////////////////////////////////////
-    template <class TFilter>
+    template <class TSstIndex, class TFilter>
     class TSaviour {
     public:
+        using TLogoBlobsSnapshot = ::NKikimr::TLogoBlobsSnapshot<TSstIndex>;
         using TIndexForwardIterator = typename TLogoBlobsSnapshot::TIndexForwardIterator;
 
         TSaviour(const TIntrusivePtr<THullCtx> &hullCtx,
@@ -142,7 +144,12 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // THullOsirisActor
     ////////////////////////////////////////////////////////////////////////////
-    class THullOsirisActor : public TActorBootstrapped<THullOsirisActor> {
+    template <class TSstIndex>
+    class THullOsirisActor : public TActorBootstrapped<THullOsirisActor<TSstIndex>> {
+        using TBase = TActorBootstrapped<THullOsirisActor<TSstIndex>>;
+        using TThis = THullOsirisActor;
+        using TBase::Become;
+        using TBase::Die;
 
         TIntrusivePtr<THullCtx> HullCtx;
         const ui64 ConfirmedLsn;
@@ -150,12 +157,11 @@ namespace NKikimr {
         const TActorId ParentId;
         const TActorId SkeletonId;
         TIntrusivePtr<TBlobStorageGroupInfo> GroupInfo;
-        std::optional<TSaviour<TLogoBlobFilterForOsiris>> Saviour;
+        std::optional<TSaviour<TSstIndex, TLogoBlobFilterForOsiris>> Saviour;
         ui64 InFly = 0;
         ui64 BlobsResurrected = 0;
         ui64 PartsResurrected = 0;
         const ui64 MaxInFly;
-
 
         friend class TActorBootstrapped<THullOsirisActor>;
 
@@ -229,8 +235,8 @@ namespace NKikimr {
             ctx.Send(SkeletonId, new TEvTakeHullSnapshot(true));
         }
 
-        void Handle(TEvTakeHullSnapshotResult::TPtr& ev, const TActorContext& ctx) {
-            THullDsSnap& snap = ev->Get()->Snap;
+        void Handle(typename TEvTakeHullSnapshotResult<TSstIndex>::TPtr& ev, const TActorContext& ctx) {
+            THullDsSnap<TSstIndex>& snap = ev->Get()->Snap;
             Saviour.emplace(HullCtx, GroupInfo, std::move(snap.LogoBlobsSnap),
                 std::make_shared<TLogoBlobFilterForOsiris>(HullCtx, snap.BarriersSnap.GetMemViewSnap()));
             StartScan(ctx);
@@ -252,7 +258,7 @@ namespace NKikimr {
         STRICT_STFUNC(StateFunc,
             HFunc(TEvAnubisOsirisPutResult, Handle)
             CFunc(TEvents::TSystem::Wakeup, Retry)
-            HFunc(TEvTakeHullSnapshotResult, Handle)
+            HTemplFunc(TEvTakeHullSnapshotResult<TSstIndex>, Handle)
             CFunc(TEvents::TSystem::PoisonPill, HandlePoison)
         )
 
@@ -267,12 +273,11 @@ namespace NKikimr {
                 const TActorId &skeletonId,
                 TIntrusivePtr<TBlobStorageGroupInfo> groupInfo,
                 const THullCtxPtr& hullCtx,
-                TLogoBlobsSnapshot&& logoBlobsSnap,
+                TLogoBlobsSnapshot<TSstIndex>&& logoBlobsSnap,
                 NBarriers::TMemViewSnap barriersMemViewSnap,
                 ui64 confirmedLsn,
                 ui64 anubisOsirisMaxInFly)
-            : TActorBootstrapped<THullOsirisActor>()
-            , HullCtx(hullCtx)
+            : HullCtx(hullCtx)
             , ConfirmedLsn(confirmedLsn)
             , NotifyId(notifyId)
             , ParentId(parentId)
@@ -288,18 +293,26 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////////
     // CreateHullOsiris
     ////////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor *CreateHullOsiris(
             const TActorId &notifyId,
             const TActorId &parentId,
             const TActorId &skeletonId,
             TIntrusivePtr<TBlobStorageGroupInfo> groupInfo,
             const THullCtxPtr& hullCtx,
-            TLogoBlobsSnapshot&& logoBlobsSnap,
+            TLogoBlobsSnapshot<TSstIndex>&& logoBlobsSnap,
             NBarriers::TMemViewSnap barriersMemViewSnap,
             ui64 confirmedLsn,
             ui64 maxInFly) {
-        return new THullOsirisActor(notifyId, parentId, skeletonId, std::move(groupInfo), hullCtx,
+        return new THullOsirisActor<TSstIndex>(notifyId, parentId, skeletonId, std::move(groupInfo), hullCtx,
             std::move(logoBlobsSnap), std::move(barriersMemViewSnap), confirmedLsn, maxInFly);
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor *CreateHullOsiris<TSstIndex>(const TActorId&, const TActorId&, const TActorId&, \
+        TIntrusivePtr<TBlobStorageGroupInfo>, const THullCtxPtr&, TLogoBlobsSnapshot<TSstIndex>&&, \
+        NBarriers::TMemViewSnap, ui64, ui64);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

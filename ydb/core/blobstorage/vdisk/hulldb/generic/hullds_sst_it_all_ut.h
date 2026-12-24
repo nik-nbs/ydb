@@ -6,9 +6,11 @@
 namespace NKikimr {
 
     namespace NBlobStorageHullSstItHelpers {
-        using TLogoBlobSst = TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>;
+        // the form the iterator tests run on; TBlobStorageHullSstIndexForms covers every form
+        using TTestSstIndex = TSplitLogoBlobSstIndex;
+        using TLogoBlobSst = TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TTestSstIndex>;
         using TLogoBlobSstPtr = TIntrusivePtr<TLogoBlobSst>;
-        using TLogoBlobOrderedSsts = TOrderedLevelSegments<TKeyLogoBlob, TMemRecLogoBlob>;
+        using TLogoBlobOrderedSsts = TOrderedLevelSegments<TKeyLogoBlob, TMemRecLogoBlob, TTestSstIndex>;
         using TLogoBlobOrderedSstsPtr = TIntrusivePtr<TLogoBlobOrderedSsts>;
         using TSegments = TVector<TLogoBlobSstPtr>;
 
@@ -26,7 +28,7 @@ namespace NKikimr {
                 TRec rec {TKeyLogoBlob(id), TMemRecLogoBlob()};
                 linearIndex.push_back(rec);
             }
-            ptr->LoadLinearIndex(linearIndex);
+            ptr->LoadLinearIndex(std::move(linearIndex));
             return ptr;
         }
 

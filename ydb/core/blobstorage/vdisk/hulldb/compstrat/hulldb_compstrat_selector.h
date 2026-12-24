@@ -29,11 +29,11 @@ namespace NKikimr {
         // NHullComp::TStrategy
         // It calculates what to compact next
         ////////////////////////////////////////////////////////////////////////////
-        template <class TKey, class TMemRec>
+        template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
         class TStrategy {
         public:
-            using TTask = ::NKikimr::NHullComp::TTask<TKey, TMemRec>;
-            using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>;
+            using TTask = ::NKikimr::NHullComp::TTask<TKey, TMemRec, TSstIndex>;
+            using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>;
 
             TStrategy(
                     TIntrusivePtr<THullCtx> hullCtx,
@@ -81,10 +81,11 @@ namespace NKikimr {
             }
 
         private:
-            using TUtils = ::NKikimr::NHullComp::TUtils<TKey, TMemRec>;
+            using TUtils = ::NKikimr::NHullComp::TUtils<TKey, TMemRec, TSstIndex>;
 
-            // The strategy chain proper; specialized per key type.
+            // The strategy chain proper; specialized per key type. LogoBlobs have an overload for every SST index form.
             EAction SelectAction();
+            EAction SelectAction() requires std::is_same_v<TKey, TKeyLogoBlob>;
 
             TIntrusivePtr<THullCtx> HullCtx;
             TLevelIndexSnapshot LevelSnap;
@@ -98,18 +99,20 @@ namespace NKikimr {
 
         // Declared here so that Select() above always calls the specialization, whatever
         // translation unit it is instantiated in.
-        template <> EAction TStrategy<TKeyLogoBlob, TMemRecLogoBlob>::SelectAction();
+        extern template class TStrategy<TKeyLogoBlob, TMemRecLogoBlob, TSplitLogoBlobSstIndex>;
+        extern template class TStrategy<TKeyLogoBlob, TMemRecLogoBlob, TStepLowLogoBlobSstIndex>;
+        extern template class TStrategy<TKeyLogoBlob, TMemRecLogoBlob, TPackedLogoBlobSstIndex>;
         template <> EAction TStrategy<TKeyBlock, TMemRecBlock>::SelectAction();
         template <> EAction TStrategy<TKeyBarrier, TMemRecBarrier>::SelectAction();
 
         ////////////////////////////////////////////////////////////////////////////
         // TSelected
         ////////////////////////////////////////////////////////////////////////////
-        template <class TKey, class TMemRec>
+        template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
         struct TSelected :
-            public TEventLocal<TSelected<TKey, TMemRec>, TEvBlobStorage::EvHullCompSelected>
+            public TEventLocal<TSelected<TKey, TMemRec, TSstIndex>, TEvBlobStorage::EvHullCompSelected>
         {
-            typedef ::NKikimr::NHullComp::TTask<TKey, TMemRec> TCompactionTask;
+            typedef ::NKikimr::NHullComp::TTask<TKey, TMemRec, TSstIndex> TCompactionTask;
 
             const NHullComp::EAction Action;
             std::unique_ptr<TCompactionTask> CompactionTask;
@@ -124,14 +127,14 @@ namespace NKikimr {
         ////////////////////////////////////////////////////////////////////////////
         // NHullComp::TSelectorActor
         ////////////////////////////////////////////////////////////////////////////
-        template <class TKey, class TMemRec>
-        class TSelectorActor : public TActorBootstrapped<TSelectorActor<TKey, TMemRec>> {
-            typedef TSelectorActor<TKey, TMemRec> TThis;
-            typedef ::NKikimr::TLevelIndex<TKey, TMemRec> TLevelIndex;
-            typedef ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec> TLevelIndexSnapshot;
-            typedef ::NKikimr::NHullComp::TTask<TKey, TMemRec> TCompactionTask;
-            typedef ::NKikimr::NHullComp::TStrategy<TKey, TMemRec> TStrategy;
-            typedef ::NKikimr::NHullComp::TSelected<TKey, TMemRec> TSelected;
+        template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
+        class TSelectorActor : public TActorBootstrapped<TSelectorActor<TKey, TMemRec, TSstIndex>> {
+            typedef TSelectorActor<TKey, TMemRec, TSstIndex> TThis;
+            typedef ::NKikimr::TLevelIndex<TKey, TMemRec, TSstIndex> TLevelIndex;
+            typedef ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex> TLevelIndexSnapshot;
+            typedef ::NKikimr::NHullComp::TTask<TKey, TMemRec, TSstIndex> TCompactionTask;
+            typedef ::NKikimr::NHullComp::TStrategy<TKey, TMemRec, TSstIndex> TStrategy;
+            typedef ::NKikimr::NHullComp::TSelected<TKey, TMemRec, TSstIndex> TSelected;
 
 
             friend class TActorBootstrapped<TThis>;
@@ -184,12 +187,12 @@ namespace NKikimr {
         ////////////////////////////////////////////////////////////////////////////
         // NHullComp::TSelectorActorCoro
         ////////////////////////////////////////////////////////////////////////////
-        template <class TKey, class TMemRec>
+        template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
         class TSelectorActorCoro : public TActorCoro {
-            using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>;
-            using TCompactionTask = NHullComp::TTask<TKey, TMemRec>;
-            using TStrategy = NHullComp::TStrategy<TKey, TMemRec>;
-            using TSelected = NHullComp::TSelected<TKey, TMemRec>;
+            using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>;
+            using TCompactionTask = NHullComp::TTask<TKey, TMemRec, TSstIndex>;
+            using TStrategy = NHullComp::TStrategy<TKey, TMemRec, TSstIndex>;
+            using TSelected = NHullComp::TSelected<TKey, TMemRec, TSstIndex>;
 
             class TImpl : public TActorCoroImpl {
                 TIntrusivePtr<THullCtx> HullCtx;
@@ -261,21 +264,22 @@ namespace NKikimr {
             {}
         };
 
-        template <class TKey, class TMemRec>
-        IActor* CreateSelectorActor(bool useCoroutine, const THullDs& hullDs, TLevelIndex<TKey, TMemRec>& index,
-                const TSelectorParams& params, const TActorId& recipient, std::unique_ptr<TTask<TKey, TMemRec>> task,
+        template <class TKey, class TMemRec, class TSstIndex>
+        IActor* CreateSelectorActor(bool useCoroutine, const THullCtxPtr& hullCtx,
+                const TIntrusivePtr<TBarriersDs>& barriersDs, TLevelIndex<TKey, TMemRec, TSstIndex>& index,
+                const TSelectorParams& params, const TActorId& recipient, std::unique_ptr<TTask<TKey, TMemRec, TSstIndex>> task,
                 bool allowGarbageCollection) {
             // Only LogoBlob storage ratios merge SSTs with Fresh and consult barriers.
             std::optional<NBarriers::TMemViewSnap> barriers;
             if constexpr (std::is_same_v<TKey, TKeyLogoBlob>) {
-                barriers.emplace(hullDs.Barriers->GetMemViewSnapshot());
+                barriers.emplace(barriersDs->GetMemViewSnapshot());
             }
             auto levelSnap = std::is_same_v<TKey, TKeyLogoBlob> ? index.GetIndexSnapshot() : index.GetSliceSnapshot();
             if (useCoroutine) {
-                return new TSelectorActorCoro<TKey, TMemRec>(hullDs.HullCtx, params, std::move(levelSnap),
+                return new TSelectorActorCoro<TKey, TMemRec, TSstIndex>(hullCtx, params, std::move(levelSnap),
                     std::move(barriers), recipient, std::move(task), allowGarbageCollection);
             }
-            return new TSelectorActor<TKey, TMemRec>(hullDs.HullCtx, params, std::move(levelSnap),
+            return new TSelectorActor<TKey, TMemRec, TSstIndex>(hullCtx, params, std::move(levelSnap),
                 std::move(barriers), recipient, std::move(task), allowGarbageCollection);
         }
 

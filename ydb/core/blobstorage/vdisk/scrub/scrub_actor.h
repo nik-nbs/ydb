@@ -69,6 +69,7 @@ namespace NKikimr {
         {}
     };
 
+    template <class TSstIndex>
     IActor *CreateScrubActor(TScrubContext::TPtr scrubCtx, NKikimrVDiskData::TScrubEntrypoint scrubEntrypoint,
         ui64 scrubEntrypointLsn);
 

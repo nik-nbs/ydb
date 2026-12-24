@@ -54,10 +54,9 @@ namespace NTest {
     //////////////////////////////////////////////////////////////////////////////////////////////
     // TSstGenerator -- generates levels
     //////////////////////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     class TSstGenerator {
     public:
-        using TLogoBlobSst = TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>;
-        using TLogoBlobSstPtr = TIntrusivePtr<TLogoBlobSst>;
 
         struct TLogoBlobsPolicy {
             size_t SstsNum;
@@ -74,7 +73,7 @@ namespace NTest {
         {}
 
         // generate ordered level of LogoBlobs
-        TVector<TLogoBlobSstPtr> GenerateOrderedLogoBlobsSsts(const TLogoBlobsPolicy &policy) {
+        TVector<TLogoBlobsSstPtr<TSstIndex>> GenerateOrderedLogoBlobsSsts(const TLogoBlobsPolicy &policy) {
             ui64 logoBlobsTotalBytes = 0;
             const ui64 logoBlobsRequiredBytes = policy.SstsNum * ChunkSize;
 
@@ -90,11 +89,12 @@ namespace NTest {
                 }
             }
 
-            return GenerateOrderedSsts<TKeyLogoBlob, TMemRecLogoBlob, TLogoBlobsCmd>(LogoBlobs);
+            return GenerateOrderedSsts<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex, TLogoBlobsCmd>(LogoBlobs);
         }
 
         TVector<TBarriersSstPtr> ReturnAllBarriersAsOrderedSsts() {
-            return GenerateOrderedSsts<TKeyBarrier, TMemRecBarrier, TBarriersCmd>(Barriers);
+            return GenerateOrderedSsts<TKeyBarrier, TMemRecBarrier, TDefaultSstIndex<TKeyBarrier, TMemRecBarrier>,
+                TBarriersCmd>(Barriers);
         }
 
     private:
@@ -115,12 +115,12 @@ namespace NTest {
             return 0;
         }
 
-        template <class TKey, class TMemRec, class TCmd>
-        TIntrusivePtr<TLevelSegment<TKey, TMemRec>> GenerateSst(
+        template <class TKey, class TMemRec, class TDbSstIndex, class TCmd>
+        TIntrusivePtr<TLevelSegment<TKey, TMemRec, TDbSstIndex>> GenerateSst(
                 typename TVector<TCmd>::iterator &it,
                 const typename TVector<TCmd>::iterator &end)
         {
-            using TSst = TLevelSegment<TKey, TMemRec>;
+            using TSst = TLevelSegment<TKey, TMemRec, TDbSstIndex>;
             const ui64 requiredBytes = ChunkSize;
             ui64 totalBytes = 0;
             TIntrusivePtr<TSst> sst(new TSst(TestCtx->GetVCtx()));
@@ -134,25 +134,21 @@ namespace NTest {
                 ++it;
             }
 
-            if constexpr (std::is_same_v<TKey, TKeyLogoBlob>) {
-                sst->LoadLinearIndex(linearIndex);
-            } else {
-                sst->LoadedIndex.swap(linearIndex);
-            }
+            sst->LoadLinearIndex(std::move(linearIndex));
 
             return sst;
         }
 
-        template <class TKey, class TMemRec, class TCmd>
-        TVector<TIntrusivePtr<TLevelSegment<TKey, TMemRec>>> GenerateOrderedSsts(TVector<TCmd> &cmds) {
+        template <class TKey, class TMemRec, class TDbSstIndex, class TCmd>
+        TVector<TIntrusivePtr<TLevelSegment<TKey, TMemRec, TDbSstIndex>>> GenerateOrderedSsts(TVector<TCmd> &cmds) {
             std::sort(cmds.begin(), cmds.end());
 
-            using TSst = TLevelSegment<TKey, TMemRec>;
+            using TSst = TLevelSegment<TKey, TMemRec, TDbSstIndex>;
             using TSstPtr = TIntrusivePtr<TSst>;
             TVector<TSstPtr> result;
             auto it = cmds.begin();
             while (it != cmds.end()) {
-                TSstPtr sst = GenerateSst<TKey, TMemRec, TCmd>(it, cmds.end());
+                TSstPtr sst = GenerateSst<TKey, TMemRec, TDbSstIndex, TCmd>(it, cmds.end());
                 result.push_back(std::move(sst));
             }
 
@@ -164,27 +160,29 @@ namespace NTest {
     //////////////////////////////////////////////////////////////////////////////////////////////
     // TOneLevelHullDsGenerator -- generate THullDs from one level
     //////////////////////////////////////////////////////////////////////////////////////////////
-    class TOneLevelHullDsGenerator : public IHullDsIndexMock {
+    template <class TSstIndex>
+    class TOneLevelHullDsGenerator : public IHullDsIndexMock<TSstIndex> {
     public:
         TOneLevelHullDsGenerator(TAllTabletMocks &&allMocks)
             : AllMocks(std::move(allMocks))
         {}
 
-        TIntrusivePtr<THullDs> GenerateHullDs() override {
+        TIntrusivePtr<THullDs<TSstIndex>> GenerateHullDs() override {
             auto testCtx = std::make_shared<TTestContexts>(ChunkSize, CompWorthReadSize);
             std::shared_ptr<TRopeArena> arena = std::make_shared<TRopeArena>(&TRopeArenaBackend::Allocate);
 
-            TSstGenerator gen(testCtx, std::move(AllMocks));
+            TSstGenerator<TSstIndex> gen(testCtx, std::move(AllMocks));
 
-            TVector<TLogoBlobsSstPtr> logoBlobsLevel = gen.GenerateOrderedLogoBlobsSsts(
-                    TSstGenerator::TLogoBlobsPolicy {8ul});
+            TVector<TLogoBlobsSstPtr<TSstIndex>> logoBlobsLevel = gen.GenerateOrderedLogoBlobsSsts(
+                    typename TSstGenerator<TSstIndex>::TLogoBlobsPolicy {8ul});
             TVector<TBarriersSstPtr> barriersLevel = gen.ReturnAllBarriersAsOrderedSsts();
 
-            auto hullDs = MakeIntrusive<THullDs>(testCtx->GetHullCtx());
-            Allocate17Levels<TKeyLogoBlob, TMemRecLogoBlob, TLogoBlobsDs>(testCtx, arena, hullDs->LogoBlobs);
+            auto hullDs = MakeIntrusive<THullDs<TSstIndex>>(testCtx->GetHullCtx());
+            Allocate17Levels<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>(testCtx, arena, hullDs->LogoBlobs);
             PutAtLastLevel(logoBlobsLevel, hullDs->LogoBlobs);
 
-            Allocate17Levels<TKeyBarrier, TMemRecBarrier, TBarriersDs>(testCtx, arena, hullDs->Barriers);
+            Allocate17Levels<TKeyBarrier, TMemRecBarrier, TDefaultSstIndex<TKeyBarrier, TMemRecBarrier>>(testCtx, arena,
+                hullDs->Barriers);
             PutAtLastLevel(barriersLevel, hullDs->Barriers);
 
             hullDs->Blocks = MakeIntrusive<TBlocksDs>(testCtx->GetLevelIndexSettings(), arena);
@@ -197,7 +195,7 @@ namespace NTest {
         static constexpr ui32 ChunkSize = 128u << 20u;
         static constexpr ui64 CompWorthReadSize = 2u << 20u;
 
-        template <class TKey, class TMemRec, class TDs>
+        template <class TKey, class TMemRec, class TDbSstIndex, class TDs>
         void Allocate17Levels(
                 const std::shared_ptr<TTestContexts> &testCtx,
                 const std::shared_ptr<TRopeArena> &arena,
@@ -205,12 +203,12 @@ namespace NTest {
         {
             ds = MakeIntrusive<TDs>(testCtx->GetLevelIndexSettings(), arena);
             for (int i = 0; i < 17; ++i) {
-                ds->CurSlice->SortedLevels.push_back(TSortedLevel<TKey, TMemRec>(TKey()));
+                ds->CurSlice->SortedLevels.push_back(TSortedLevel<TKey, TMemRec, TDbSstIndex>(TKey()));
             }
         }
 
-        template <class TKey, class TMemRec, class TDs>
-        void PutAtLastLevel(TVector<TIntrusivePtr<TLevelSegment<TKey, TMemRec>>> &sorted, TIntrusivePtr<TDs> &ds) {
+        template <class TKey, class TMemRec, class TDbSstIndex, class TDs>
+        void PutAtLastLevel(TVector<TIntrusivePtr<TLevelSegment<TKey, TMemRec, TDbSstIndex>>> &sorted, TIntrusivePtr<TDs> &ds) {
             size_t idx = ds->CurSlice->SortedLevels.size() - 1;
             for (auto &x : sorted) {
                 ds->CurSlice->SortedLevels[idx].Put(x);
@@ -288,7 +286,8 @@ namespace NTest {
     //////////////////////////////////////////////////////////////////////////////////////////////
     // GenerateDs_18Level_Logs
     //////////////////////////////////////////////////////////////////////////////////////////////
-    TIntrusivePtr<THullDs> GenerateDs_17Level_Logs() {
+    template <class TSstIndex>
+    TIntrusivePtr<THullDs<TSstIndex>> GenerateDs_17Level_Logs() {
         auto testCtx = std::make_shared<TTestContexts>();
         TVector<TAllTabletMocks::TTabletMockAndWeight> vec;
         vec.reserve(10);
@@ -301,13 +300,17 @@ namespace NTest {
         TAllTabletMocks allTabletMocks(std::move(vec));
 
 
-        TOneLevelHullDsGenerator gen(std::move(allTabletMocks));
+        TOneLevelHullDsGenerator<TSstIndex> gen(std::move(allTabletMocks));
         auto ret = gen.GenerateHullDs();
         ret->LogoBlobs->LoadCompleted();
         ret->Blocks->LoadCompleted();
         ret->Barriers->LoadCompleted();
         return ret;
     }
+
+    template TIntrusivePtr<THullDs<TSplitLogoBlobSstIndex>> GenerateDs_17Level_Logs<TSplitLogoBlobSstIndex>();
+    template TIntrusivePtr<THullDs<TStepLowLogoBlobSstIndex>> GenerateDs_17Level_Logs<TStepLowLogoBlobSstIndex>();
+    template TIntrusivePtr<THullDs<TPackedLogoBlobSstIndex>> GenerateDs_17Level_Logs<TPackedLogoBlobSstIndex>();
 
 } // NTest
 } // NKikimr

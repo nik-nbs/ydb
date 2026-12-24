@@ -22,6 +22,7 @@ namespace NKikimr {
 
     using TShredCtxPtr = std::shared_ptr<TShredCtx>;
 
+    template <class TSstIndex>
     IActor *CreateSkeletonShredActor(NPDisk::TEvShredVDisk::TPtr ev, TShredCtxPtr shredCtx);
 
 } // NKikimr

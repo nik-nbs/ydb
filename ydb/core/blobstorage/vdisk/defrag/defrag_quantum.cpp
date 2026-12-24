@@ -7,6 +7,7 @@
 #include <ydb/core/blobstorage/vdisk/common/vdisk_hugeblobctx.h>
 #include <ydb/core/blobstorage/vdisk/common/vdisk_private_events.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/hull_ds_all_snap.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/blobstorage/vdisk/skeleton/blobstorage_takedbsnap.h>
 #include <ydb/library/actors/core/actor_coroutine.h>
 
@@ -16,6 +17,7 @@ using namespace NKikimrServices;
 
 namespace NKikimr {
 
+    template <class TSstIndex>
     class TDefragQuantum : public TActorCoroImpl {
         std::shared_ptr<TDefragCtx> DCtx;
         const TVDiskID SelfVDiskId;
@@ -72,7 +74,7 @@ namespace NKikimr {
                     {"VDiskLogPrefix", DCtx->VCtx->VDiskLogPrefix},
                     {"actorId", SelfActorId});
 
-                TDefragQuantumFindChunks findChunks(GetSnapshot(), DCtx->HugeBlobCtx, GetStripeChunks());
+                TDefragQuantumFindChunks<TSstIndex> findChunks(GetSnapshot(), DCtx->HugeBlobCtx, GetStripeChunks());
                 const ui64 endTime = GetCycleCountFast() + DurationToCycles(NDefrag::MaxSnapshotHoldDuration);
                 while (findChunks.Scan(NDefrag::WorkQuantum)) {
                     if (GetCycleCountFast() >= endTime) {
@@ -194,7 +196,7 @@ namespace NKikimr {
                         {"numRecordsTotal", numRecordsTotal},
                         {"chunks", getSortedChunks()});
 
-                    const TActorId rewriterActorId = Register(CreateDefragRewriter(DCtx, SelfVDiskId, SelfActorId,
+                    const TActorId rewriterActorId = Register(CreateDefragRewriter<TSstIndex>(DCtx, SelfVDiskId, SelfActorId,
                         std::move(records)));
                     THolder<TEvDefragRewritten::THandle> ev;
                     try {
@@ -245,9 +247,9 @@ namespace NKikimr {
             Send(ParentActorId, NActors::NewEvent<TEvDefragQuantumResult>(std::move(stat)));
         }
 
-        THullDsSnap GetSnapshot() {
+        THullDsSnap<TSstIndex> GetSnapshot() {
             Send(DCtx->SkeletonId, NActors::NewEvent<TEvTakeHullSnapshot>(false));
-            return std::move(WaitForSpecificEvent<TEvTakeHullSnapshotResult>(&TDefragQuantum::ProcessUnexpectedEvent)->Get()->Snap);
+            return std::move(WaitForSpecificEvent<TEvTakeHullSnapshotResult<TSstIndex>>(&TDefragQuantum::ProcessUnexpectedEvent)->Get()->Snap);
         }
 
         void Yield() {
@@ -287,11 +289,18 @@ namespace NKikimr {
         }
     };
 
+    template <class TSstIndex>
     IActor *CreateDefragQuantumActor(const std::shared_ptr<TDefragCtx>& dctx, const TVDiskID& selfVDiskId,
             std::optional<TChunksToDefrag> chunksToDefrag) {
-        return new TActorCoro(MakeHolder<TDefragQuantum>(dctx, selfVDiskId, std::move(chunksToDefrag)),
+        return new TActorCoro(MakeHolder<TDefragQuantum<TSstIndex>>(dctx, selfVDiskId, std::move(chunksToDefrag)),
             NKikimrServices::TActivity::BS_DEFRAG_QUANTUM);
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor *CreateDefragQuantumActor<TSstIndex>(const std::shared_ptr<TDefragCtx>& dctx, \
+        const TVDiskID& selfVDiskId, std::optional<TChunksToDefrag> chunksToDefrag);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr
 

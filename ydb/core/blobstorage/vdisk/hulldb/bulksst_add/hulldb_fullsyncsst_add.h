@@ -5,11 +5,11 @@
 
 namespace NKikimr {
 
-template <class TKey, class TMemRec>
+template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
 struct TEvAddFullSyncSsts :
-    public TEventLocal<TEvAddFullSyncSsts<TKey, TMemRec>, TEvBlobStorage::EvAddFullSyncSsts>
+    public TEventLocal<TEvAddFullSyncSsts<TKey, TMemRec, TSstIndex>, TEvBlobStorage::EvAddFullSyncSsts>
 {
-    using TLevelSegment = NKikimr::TLevelSegment<TKey, TMemRec>;
+    using TLevelSegment = NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>;
     using TLevelSegmentPtr = TIntrusivePtr<TLevelSegment>;
 
     // chunks to commit

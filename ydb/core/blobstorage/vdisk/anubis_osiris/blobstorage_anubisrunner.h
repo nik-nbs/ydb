@@ -62,6 +62,8 @@ namespace NKikimr {
             , AnubisTimeout(anubisTimeout)
         {}
     };
+    // TSstIndex is the LogoBlob SST index form of the VDisk
+    template <class TSstIndex>
     IActor* CreateAnubisRunner(const std::shared_ptr<TAnubisCtx> &anubisCtx,
                                const TIntrusivePtr<TBlobStorageGroupInfo> &ginfo);
 

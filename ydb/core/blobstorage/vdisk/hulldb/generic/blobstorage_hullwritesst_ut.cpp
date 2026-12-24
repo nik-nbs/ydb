@@ -18,7 +18,7 @@ namespace NKikimr {
         ////////////////////////////////////////////////////////////////////////////////////////
         // Definitions
         ////////////////////////////////////////////////////////////////////////////////////////
-        typedef TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob> TSstLogoBlob;
+        typedef TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TSplitLogoBlobSstIndex> TSstLogoBlob;
         typedef TSstLogoBlob::TWriter TWriterLogoBlob;
         typedef TCompactRecordMerger<TKeyLogoBlob, TMemRecLogoBlob> TTLogoBlobCompactRecordMerger;
 
@@ -34,10 +34,12 @@ namespace NKikimr {
         template <class TKey, class TMemRec, class TWriter>
         class TTest {
         public:
+            using TConclusion = std::decay_t<decltype(std::declval<const TWriter&>().GetConclusion())>;
+
             struct TSstStat {
-                TIndexWriterConclusion<TKey, TMemRec> WriterConclusion;
+                TConclusion WriterConclusion;
                 ui32 Step;
-                TSstStat(const TIndexWriterConclusion<TKey, TMemRec> &writerStat, ui32 step)
+                TSstStat(const TConclusion &writerStat, ui32 step)
                     : WriterConclusion(writerStat)
                     , Step(step)
                 {}
@@ -49,7 +51,7 @@ namespace NKikimr {
 
             struct TAllStat {
                 TVector<TSstStat> Stat;
-                void Push(const TIndexWriterConclusion<TKey, TMemRec> &writerStat, ui32 step) {
+                void Push(const TConclusion &writerStat, ui32 step) {
                     Stat.push_back(TSstStat(writerStat, step));
                 }
 

@@ -2,95 +2,96 @@
 
 #include "defs.h"
 #include <ydb/core/blobstorage/vdisk/hulldb/base/hullds_glue.h>
-#include <ydb/core/blobstorage/vdisk/hulldb/base/hullbase_logoblob_index.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/base/hullbase_logoblob.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/base/hullbase_barrier.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/base/hullbase_block.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/base/hullbase_rec.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/base/blobstorage_hullstorageratio.h>
 #include <ydb/core/blobstorage/vdisk/protos/events.pb.h>
+#include "hullds_fwd.h"
+#include "hullds_sst_split.h"
+#include "hullds_sst_steplow.h"
+#include "hullds_sst_packed.h"
 #include <util/generic/set.h>
+#include <optional>
 
 namespace NKikimr {
 
+    ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+    // An SST index form is built once from the SST's linear index and is immutable afterwards. It provides:
+    //   TForm(const TMemoryConsumer&, TTrackableVector<TRec>&& linearIndex)
+    //   Elements(), FirstKey(), LastKey(), Save(TTrackableVector<TRec>*)
+    //   TIterator: default-constructible (invalid), TIterator(const TForm*), Valid/Next/Prev/GetCurKey/GetMemRec/
+    //              SeekToFirst/SeekToLast/Seek/operator==
+    ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+    ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+    // TFlatSstIndex -- the linear index as is; the only form of the Blocks and Barriers SSTs
+    ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
     template <class TKey, class TMemRec>
-    struct TRecIndex : public TThrRefBase {
-        typedef TIndexRecord<TKey, TMemRec> TRec;
+    struct TFlatSstIndex {
+        using TRec = TIndexRecord<TKey, TMemRec>;
 
-        TTrackableVector<TRec> LoadedIndex;
+        TTrackableVector<TRec> Recs;
 
-        TRecIndex(TVDiskContextPtr vctx)
-            : LoadedIndex(TMemoryConsumer(vctx->SstIndex))
-        {}
-
-        bool IsLoaded() const {
-            return !LoadedIndex.empty();
+        TFlatSstIndex(const TMemoryConsumer& /*consumer*/, TTrackableVector<TRec>&& linearIndex)
+            : Recs(std::move(linearIndex))
+        {
+            Recs.shrink_to_fit();
         }
 
         ui64 Elements() const {
-            Y_DEBUG_ABORT_UNLESS(IsLoaded());
-            return LoadedIndex.size();
+            return Recs.size();
         }
+
+        TKey FirstKey() const {
+            return Recs.front().GetKey();
+        }
+
+        TKey LastKey() const {
+            return Recs.back().GetKey();
+        }
+
+        void Save(TTrackableVector<TRec>* linearIndex) const {
+            linearIndex->assign(Recs.begin(), Recs.end());
+        }
+
+        class TIterator;
+    };
+
+    // The default form per key type; LogoBlobs have none (see hullds_fwd.h).
+    template <class TKey, class TMemRec>
+    struct TSstIndexTraits {
+        using TIndex = TFlatSstIndex<TKey, TMemRec>;
     };
 
     template <>
-    struct TRecIndex<TKeyLogoBlob, TMemRecLogoBlob> : public TThrRefBase, public NLogoBlobIndex::TSplitIndex {
-        using TRec = TIndexRecord<TKeyLogoBlob, TMemRecLogoBlob>;
-        using TLogoBlobIdHigh = NLogoBlobIndex::TLogoBlobIdHigh;
-        using TLogoBlobIdLow = NLogoBlobIndex::TLogoBlobIdLow;
+    struct TSstIndexTraits<TKeyLogoBlob, TMemRecLogoBlob> {};
 
-        TRecIndex(TVDiskContextPtr vctx)
-            : TSplitIndex(TMemoryConsumer(vctx->SstIndex))
-        {}
-
-        bool IsLoaded() const {
-            return !IndexLow.empty();
-        }
-
-        ui64 Elements() const {
-            Y_DEBUG_ABORT_UNLESS(IsLoaded());
-            return IndexLow.size();
-        }
-
-        void LoadLinearIndex(const TTrackableVector<TRec>& linearIndex) {
-            if (linearIndex.empty()) {
-                return;
-            }
-
-            IndexHigh.clear();
-            IndexHigh.reserve(linearIndex.size());
-            IndexLow.clear();
-            IndexLow.reserve(linearIndex.size());
-
-            for (const auto& rec : linearIndex) {
-                Append(rec.GetKey(), rec.GetMemRec());
-            }
-
-            IndexHigh.shrink_to_fit();
-        }
-
-        void SaveLinearIndex(TTrackableVector<TRec>* linearIndex) const {
-            if (IndexLow.empty()) {
-                return;
-            }
-
-            linearIndex->clear();
-            linearIndex->reserve(IndexLow.size());
-
-            TIterator it(this);
-            for (it.SeekToFirst(); it.Valid(); it.Next()) {
-                linearIndex->emplace_back(it.GetKey(), it.GetMemRec());
-            }
-        }
+    // The form of the SST index of database TKey in a VDisk instantiated with LogoBlob SST index form TLogoBlobSstIndex
+    template <class TKey, class TMemRec, class TLogoBlobSstIndex>
+    struct TDbSstIndexTraits {
+        using TIndex = TDefaultSstIndex<TKey, TMemRec>;
     };
+
+    template <class TLogoBlobSstIndex>
+    struct TDbSstIndexTraits<TKeyLogoBlob, TMemRecLogoBlob, TLogoBlobSstIndex> {
+        using TIndex = TLogoBlobSstIndex;
+    };
+
+    template <class TKey, class TMemRec, class TLogoBlobSstIndex>
+    using TDbSstIndex = typename TDbSstIndexTraits<TKey, TMemRec, TLogoBlobSstIndex>::TIndex;
 
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLevelSegment
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    struct TLevelSegment : public TRecIndex<TKey, TMemRec> {
-        typedef TLevelSegment<TKey, TMemRec> TThis;
+    template <class TKey, class TMemRec, class TSstIndex>
+    struct TLevelSegment : public TThrRefBase {
+        typedef TLevelSegment<TKey, TMemRec, TSstIndex> TThis;
         using TKeyType = TKey;
         using TMemRecType = TMemRec;
+        using TRec = TIndexRecord<TKey, TMemRec>;
+        using TIndex = TSstIndex;
         struct TLevelSstPtr {
             ui32 Level = 0;
             TIntrusivePtr<TThis> SstPtr;
@@ -128,6 +129,9 @@ namespace NKikimr {
             }
         };
 
+        const TMemoryConsumer IndexConsumer;
+        // In-memory index: empty until LoadLinearIndex builds it. The form is immutable, so loading replaces it.
+        std::optional<const TIndex> Index;
         TDiskPart LastPartAddr; // tail of reverted list of parts (on disk)
         TTrackableVector<TDiskPart> LoadedOutbound;
         TIdxDiskPlaceHolder::TInfo Info;
@@ -141,16 +145,18 @@ namespace NKikimr {
         ui64 VolatileOrderId = 0;
 
         TLevelSegment(TVDiskContextPtr vctx)
-            : TRecIndex<TKey, TMemRec>(vctx)
+            : IndexConsumer(vctx->SstIndex)
             , LastPartAddr()
             , LoadedOutbound(TMemoryConsumer(vctx->SstIndex))
             , Info()
             , AllChunks()
             , StorageRatio()
-        {}
+        {
+            ResetIndex();
+        }
 
         TLevelSegment(TVDiskContextPtr vctx, const TDiskPart &addr)
-            : TRecIndex<TKey, TMemRec>(vctx)
+            : IndexConsumer(vctx->SstIndex)
             , LastPartAddr(addr)
             , LoadedOutbound(TMemoryConsumer(vctx->SstIndex))
             , Info()
@@ -158,10 +164,11 @@ namespace NKikimr {
             , StorageRatio()
         {
             Y_DEBUG_ABORT_UNLESS(!addr.Empty());
+            ResetIndex();
         }
 
         TLevelSegment(TVDiskContextPtr vctx, const NKikimrVDiskData::TDiskPart &pb)
-            : TRecIndex<TKey, TMemRec>(vctx)
+            : IndexConsumer(vctx->SstIndex)
             , LastPartAddr(pb)
             , LoadedOutbound(TMemoryConsumer(vctx->SstIndex))
             , Info()
@@ -170,6 +177,26 @@ namespace NKikimr {
         {
             // HeapStripe is not stored: it is derived from chunk ownership by ResolveHeapStripe() once the huge
             // keeper has been recovered
+            ResetIndex();
+        }
+
+        bool IsLoaded() const {
+            return Index->Elements() != 0;
+        }
+
+        ui64 Elements() const {
+            Y_DEBUG_ABORT_UNLESS(IsLoaded());
+            return Index->Elements();
+        }
+
+        // Called once, before any iterator is created: TMemIterator binds to the index.
+        void LoadLinearIndex(TTrackableVector<TRec> linearIndex) {
+            Y_ABORT_UNLESS(!IsLoaded(), "SST index is loaded twice");
+            Index.emplace(IndexConsumer, std::move(linearIndex));
+        }
+
+        void SaveLinearIndex(TTrackableVector<TRec>* linearIndex) const {
+            Index->Save(linearIndex);
         }
 
         // A stripe-backed SST is written as a single index part filling its whole stripe, so the stripe extent is
@@ -269,10 +296,23 @@ namespace NKikimr {
 
         class TMemIterator;
 
+    private:
+        void ResetIndex() {
+            Index.emplace(IndexConsumer, TTrackableVector<TRec>(TMemoryConsumer(IndexConsumer)));
+        }
+
+    public:
         ui64 GetFirstLsn() const { return Info.FirstLsn; }
         ui64 GetLastLsn() const { return Info.LastLsn; }
-        TKey FirstKey() const;
-        TKey LastKey() const;
+        TKey FirstKey() const {
+            Y_DEBUG_ABORT_UNLESS(IsLoaded());
+            return Index->FirstKey();
+        }
+
+        TKey LastKey() const {
+            Y_DEBUG_ABORT_UNLESS(IsLoaded());
+            return Index->LastKey();
+        }
 
         // append cur seg chunk ids (index and data) to the vector
         void FillInChunkIds(TVector<ui32> &vec) const {

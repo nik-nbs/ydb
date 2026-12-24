@@ -1,4 +1,5 @@
 #include "query_base.h"
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 
 using namespace NKikimrServices;
 
@@ -7,8 +8,15 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelIndexRangeQueryViaBatcherBase
     ////////////////////////////////////////////////////////////////////////////
-    class TLevelIndexRangeQueryViaBatcherBase : public TLevelIndexQueryBase {
+    template <class TSstIndex>
+    class TLevelIndexRangeQueryViaBatcherBase : public TLevelIndexQueryBase<TSstIndex> {
     protected:
+        using TBase = TLevelIndexQueryBase<TSstIndex>;
+        using TBase::QueryCtx;
+        using TBase::LogoBlobsSnapshot;
+        using TBase::Record;
+        using TBase::PrepareBarriers;
+
         // range query info
         TLogoBlobID First;
         TLogoBlobID Last;
@@ -43,12 +51,12 @@ namespace NKikimr {
         TLevelIndexRangeQueryViaBatcherBase(
                 std::shared_ptr<TQueryCtx> &queryCtx,
                 const TActorId &parentId,
-                THullQuerySnap &&querySnap,
+                THullQuerySnap<TSstIndex> &&querySnap,
                 TEvBlobStorage::TEvVGet::TPtr &ev,
                 std::unique_ptr<TEvBlobStorage::TEvVGetResult> result,
                 TActorId replSchedulerId,
                 const char* name)
-            : TLevelIndexQueryBase(queryCtx, parentId, std::move(querySnap),
+            : TBase(queryCtx, parentId, std::move(querySnap),
                     ev, std::move(result), replSchedulerId, name)
             , First()
             , Last()
@@ -64,13 +72,30 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelIndexRangeQueryViaBatcherIndexOnly
     ////////////////////////////////////////////////////////////////////////////
-    class TLevelIndexRangeQueryViaBatcherIndexOnly : public TLevelIndexRangeQueryViaBatcherBase,
-            public TActorBootstrapped<TLevelIndexRangeQueryViaBatcherIndexOnly> {
+    template <class TSstIndex>
+    class TLevelIndexRangeQueryViaBatcherIndexOnly : public TLevelIndexRangeQueryViaBatcherBase<TSstIndex>,
+            public TActorBootstrapped<TLevelIndexRangeQueryViaBatcherIndexOnly<TSstIndex>> {
 
+        using TBase = TLevelIndexRangeQueryViaBatcherBase<TSstIndex>;
         using TIndexRecordMerger = ::NKikimr::TIndexRecordMerger<TKeyLogoBlob, TMemRecLogoBlob>;
-        friend class TLevelIndexQueryBase;
+        friend class TLevelIndexQueryBase<TSstIndex>;
         friend class TActorBootstrapped<TLevelIndexRangeQueryViaBatcherIndexOnly>;
-        friend class TLevelIndexRangeQueryViaBatcherBase;
+        friend class TLevelIndexRangeQueryViaBatcherBase<TSstIndex>;
+
+        using TBase::QueryCtx;
+        using TBase::LogoBlobsSnapshot;
+        using TBase::BarriersEssence;
+        using TBase::Record;
+        using TBase::ShowInternals;
+        using TBase::Result;
+        using TBase::ResultSize;
+        using TBase::SendResponseAndDie;
+        using TBase::First;
+        using TBase::Last;
+        using TBase::CookiePtr;
+        using TBase::DirectionForward;
+        using TBase::Counter;
+        using TBase::Prepare;
 
         TIndexRecordMerger Merger;
 
@@ -82,7 +107,7 @@ namespace NKikimr {
 
         template <bool Forward>
         void ReadRange() {
-            TLogoBlobsSnapshot::TIterator<Forward> it(QueryCtx->HullCtx, &LogoBlobsSnapshot);
+            typename TLogoBlobsSnapshot<TSstIndex>::template TIterator<Forward> it(QueryCtx->HullCtx, &LogoBlobsSnapshot);
             it.Seek(Forward ? First : Last);
             while (Counter > 0 && !ResultSize.IsOverflow() && it.Valid()) {
                 const TLogoBlobID id = it.GetCurKey().LogoBlobID();
@@ -140,11 +165,11 @@ namespace NKikimr {
         TLevelIndexRangeQueryViaBatcherIndexOnly(
                 std::shared_ptr<TQueryCtx> &queryCtx,
                 const TActorId &parentId,
-                THullQuerySnap &&querySnap,
+                THullQuerySnap<TSstIndex> &&querySnap,
                 TEvBlobStorage::TEvVGet::TPtr &ev,
                 std::unique_ptr<TEvBlobStorage::TEvVGetResult> result,
                 TActorId replSchedulerId)
-            : TLevelIndexRangeQueryViaBatcherBase(queryCtx, parentId, std::move(querySnap),
+            : TBase(queryCtx, parentId, std::move(querySnap),
                     ev, std::move(result), replSchedulerId,
                     "VDisk.LevelIndexRangeQueryViaBatcherBase")
             , TActorBootstrapped<TLevelIndexRangeQueryViaBatcherIndexOnly>()
@@ -157,21 +182,29 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // CreateLevelIndexRangeQueryActor
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor *CreateLevelIndexRangeQueryActor(
                     std::shared_ptr<TQueryCtx> &queryCtx,
                     const TActorId &parentId,
-                    THullQuerySnap &&querySnap,
+                    THullQuerySnap<TSstIndex> &&querySnap,
                     TEvBlobStorage::TEvVGet::TPtr &ev,
                     std::unique_ptr<TEvBlobStorage::TEvVGetResult> result,
                     TActorId replSchedulerId) {
         bool indexOnly = ev->Get()->Record.GetIndexOnly();
         if (indexOnly) {
-            return new TLevelIndexRangeQueryViaBatcherIndexOnly(queryCtx, parentId, std::move(querySnap), ev,
+            return new TLevelIndexRangeQueryViaBatcherIndexOnly<TSstIndex>(queryCtx, parentId, std::move(querySnap), ev,
                     std::move(result), replSchedulerId);
         } else {
             return nullptr;
         }
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor *CreateLevelIndexRangeQueryActor<TSstIndex>(std::shared_ptr<TQueryCtx>&, const TActorId&, \
+        THullQuerySnap<TSstIndex>&&, TEvBlobStorage::TEvVGet::TPtr&, std::unique_ptr<TEvBlobStorage::TEvVGetResult>, \
+        TActorId);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 
 } // NKikimr

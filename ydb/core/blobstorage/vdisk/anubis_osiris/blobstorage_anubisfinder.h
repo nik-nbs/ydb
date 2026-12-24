@@ -80,11 +80,12 @@ namespace NKikimr {
     // CreateAnubisCandidatesFinder
     // Creates an actor to find Anubis Candidates. Subject to run in batch pool.
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor *CreateAnubisCandidatesFinder(
                 const TIntrusivePtr<THullCtx> &hullCtx,
                 const TActorId &parentId,
                 const TLogoBlobID &pos,
-                TLogoBlobsSnapshot &&logoBlobsSnap,
+                TLogoBlobsSnapshot<TSstIndex> &&logoBlobsSnap,
                 TBarriersSnapshot &&barriersSnap);
 
 } // NKikimr

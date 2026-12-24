@@ -13,7 +13,6 @@ namespace NKikimr {
     template <class TKey, class TMemRec>
     class THandoffMap : public TThrRefBase {
     public:
-        typedef ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec> TLevelIndexSnapshot;
 
         //////////////// Statistics ////////////////////////////////////////////
         struct TStat {
@@ -49,7 +48,8 @@ namespace NKikimr {
 
         // Prepares a map of commands for every record, whether we need to move some part, delete some part or keep
         // the record unchanged.
-        template <class TIterator>
+        // The snapshot is the only thing here that depends on the SST index form, so its type is a parameter.
+        template <class TLevelIndexSnapshot, class TIterator>
         void BuildMap(
                 const TLevelIndexSnapshot& /*levelSnap*/,
                 const TIterator& /*i*/)
@@ -121,13 +121,13 @@ namespace NKikimr {
     }
 
     template<>
-    template<class TIterator>
+    template<class TLevelIndexSnapshot, class TIterator>
     inline void THandoffMap<TKeyLogoBlob, TMemRecLogoBlob>::BuildMap(
             const TLevelIndexSnapshot& levelSnap,
             const TIterator& i)
     {
         typedef ::NKikimr::TIndexRecordMerger<TKeyLogoBlob, TMemRecLogoBlob> TIndexRecordMerger;
-        typedef TLogoBlobsSnapshot::TForwardIterator TLevelIt;
+        typedef typename TLevelIndexSnapshot::TForwardIterator TLevelIt;
 
         if (RunHandoff) {
 

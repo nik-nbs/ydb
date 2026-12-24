@@ -2,6 +2,7 @@
 #include "blobstorage_hullactor.h"
 #include "hullop_delayedresp.h"
 #include "hullop_compactfreshappendix.h"
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/blobstorage/vdisk/hullop/blobstorage_hulllogcutternotify.h>
 #include <ydb/core/blobstorage/base/vdisk_sync_common.h>
 #include <ydb/core/blobstorage/vdisk/common/vdisk_pdiskctx.h>
@@ -22,15 +23,15 @@ void Out<NKikimr::THullCheckStatus>(IOutputStream &str, const NKikimr::THullChec
 
 namespace NKikimr {
 
-    using TLogoBlobsRunTimeCtx = TLevelIndexRunTimeCtx<TKeyLogoBlob, TMemRecLogoBlob>;
-    using TBlocksRunTimeCtx = TLevelIndexRunTimeCtx<TKeyBlock, TMemRecBlock>;
-    using TBarriersRunTimeCtx = TLevelIndexRunTimeCtx<TKeyBarrier, TMemRecBarrier>;
-
-
     ////////////////////////////////////////////////////////////////////////////
     // THull::TFields
     ////////////////////////////////////////////////////////////////////////////
-    struct THull::TFields {
+    template <class TSstIndex>
+    struct THull<TSstIndex>::TFields {
+        using TLogoBlobsRunTimeCtx = TLevelIndexRunTimeCtx<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
+        using TBlocksRunTimeCtx = TLevelIndexRunTimeCtx<TKeyBlock, TMemRecBlock>;
+        using TBarriersRunTimeCtx = TLevelIndexRunTimeCtx<TKeyBarrier, TMemRecBarrier>;
+
         std::shared_ptr<TLogoBlobsRunTimeCtx> LogoBlobsRunTimeCtx;
         std::shared_ptr<TBlocksRunTimeCtx> BlocksRunTimeCtx;
         std::shared_ptr<TBarriersRunTimeCtx> BarriersRunTimeCtx;
@@ -42,7 +43,7 @@ namespace NKikimr {
         THugeBlobCtxPtr HugeBlobCtx;
         ui32 MinHugeBlobInBytes;
 
-        TFields(TIntrusivePtr<THullDs> hullDs,
+        TFields(TIntrusivePtr<THullDs<TSstIndex>> hullDs,
                 TIntrusivePtr<TLsnMngr> &&lsnMngr,
                 TPDiskCtxPtr &&pdiskCtx,
                 THugeBlobCtxPtr hugeBlobCtx,
@@ -81,28 +82,31 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // THull
     ////////////////////////////////////////////////////////////////////////////
-    THull::THull(
+    template <class TSstIndex>
+    THull<TSstIndex>::THull(
             TIntrusivePtr<TLsnMngr> lsnMngr,
             TPDiskCtxPtr pdiskCtx,
             THugeBlobCtxPtr hugeBlobCtx,
             ui32 minHugeBlobInBytes,
             const TActorId skeletonId,
             bool runHandoff,
-            THullDbRecovery &&uncond,
+            THullDbRecovery<TSstIndex> &&uncond,
             TActorSystem *as,
             bool barrierValidation,
             TActorId hugeKeeperId)
-        : THullDbRecovery(std::move(uncond))
+        : TBase(std::move(uncond))
         , Fields(std::make_unique<TFields>(HullDs, std::move(lsnMngr), std::move(pdiskCtx), std::move(hugeBlobCtx),
             minHugeBlobInBytes, skeletonId, runHandoff, as, barrierValidation, hugeKeeperId))
     {}
 
-    THull::~THull() = default;
+    template <class TSstIndex>
+    THull<TSstIndex>::~THull() = default;
 
     ////////////////////////////////////////////////////////////////////////////
     // Private
     ////////////////////////////////////////////////////////////////////////////
-    void THull::ValidateWriteQuery(const TActorContext &ctx, const TLogoBlobID &id, bool issueKeepFlag,
+    template <class TSstIndex>
+    void THull<TSstIndex>::ValidateWriteQuery(const TActorContext &ctx, const TLogoBlobID &id, bool issueKeepFlag,
             bool *writtenBeyondBarrier) {
         if (Fields->BarrierValidation) {
             // ensure that the new blob would not fall under GC
@@ -114,7 +118,8 @@ namespace NKikimr {
         }
     }
 
-    TActiveActors THull::RunHullServices(
+    template <class TSstIndex>
+    TActiveActors THull<TSstIndex>::RunHullServices(
             TIntrusivePtr<TVDiskConfig> config,
             std::shared_ptr<THullLogCtx> hullLogCtx,
             std::shared_ptr<NSyncLog::TSyncLogFirstLsnToKeep> syncLogFirstLsnToKeep,
@@ -125,19 +130,23 @@ namespace NKikimr {
         TActiveActors activeActors;
 
         // actor for LogCutter Notifier
-        auto logNotifierAid = ctx.RegisterWithSameMailbox(CreateHullLogCutterNotifier(hullLogCtx->VCtx, logCutterId, HullDs));
+        auto logNotifierAid = ctx.RegisterWithSameMailbox(CreateHullLogCutterNotifier(hullLogCtx->VCtx, logCutterId,
+            HullDs));
         activeActors.Insert(logNotifierAid, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
         Fields->SetLogNotifierActorId(logNotifierAid);
         // actor for LogoBlobs DB
-        HullDs->LogoBlobs->LIActor = ctx.RegisterWithSameMailbox(CreateLogoBlobsActor(config, HullDs, hullLogCtx,
+        HullDs->LogoBlobs->LIActor = ctx.RegisterWithSameMailbox(CreateLogoBlobsActor(config, HullDs->HullCtx, HullDs->Barriers,
+            hullLogCtx,
             Fields->HugeBlobCtx, Fields->MinHugeBlobInBytes, loggerId, Fields->LogoBlobsRunTimeCtx, syncLogFirstLsnToKeep));
         activeActors.Insert(HullDs->LogoBlobs->LIActor, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
         // actor for Blocks DB
-        HullDs->Blocks->LIActor = ctx.RegisterWithSameMailbox(CreateBlocksActor(config, HullDs, hullLogCtx, loggerId,
+        HullDs->Blocks->LIActor = ctx.RegisterWithSameMailbox(CreateBlocksActor(config, HullDs->HullCtx, HullDs->Barriers,
+            hullLogCtx, loggerId,
             Fields->BlocksRunTimeCtx, syncLogFirstLsnToKeep));
         activeActors.Insert(HullDs->Blocks->LIActor, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
         // actor for Barriers DB
-        HullDs->Barriers->LIActor = ctx.RegisterWithSameMailbox(CreateBarriersActor(config, HullDs, hullLogCtx, loggerId,
+        HullDs->Barriers->LIActor = ctx.RegisterWithSameMailbox(CreateBarriersActor(config, HullDs->HullCtx, HullDs->Barriers,
+            hullLogCtx, loggerId,
             Fields->BarriersRunTimeCtx, syncLogFirstLsnToKeep));
         activeActors.Insert(HullDs->Barriers->LIActor, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
 
@@ -152,11 +161,13 @@ namespace NKikimr {
         return activeActors;
     }
 
-    void THull::CutRecoveryLog(const TActorContext &ctx, std::unique_ptr<NPDisk::TEvCutLog> msg) {
+    template <class TSstIndex>
+    void THull<TSstIndex>::CutRecoveryLog(const TActorContext &ctx, std::unique_ptr<NPDisk::TEvCutLog> msg) {
         Fields->CutRecoveryLog(ctx, std::move(msg));
     }
 
-    void THull::PostponeReplyUntilCommitted(
+    template <class TSstIndex>
+    void THull<TSstIndex>::PostponeReplyUntilCommitted(
             IEventBase *msg,
             const TActorId &recipient,
             ui64 recipientCookie,
@@ -169,7 +180,8 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // LogoBlobs
     ////////////////////////////////////////////////////////////////////////////
-    THullCheckStatus THull::CheckLogoBlob(
+    template <class TSstIndex>
+    THullCheckStatus THull<TSstIndex>::CheckLogoBlob(
             const TActorContext &ctx,
             const TLogoBlobID &id,
             bool ignoreBlock,
@@ -208,7 +220,8 @@ namespace NKikimr {
         return {NKikimrProto::OK, "", false};
     }
 
-    void THull::AddLogoBlob(
+    template <class TSstIndex>
+    void THull<TSstIndex>::AddLogoBlob(
             const TActorContext &ctx,
             const TLogoBlobID &id,
             ui8 partId,
@@ -217,43 +230,46 @@ namespace NKikimr {
             std::optional<ui64> checksum,
             ui64 lsn)
     {
-        ReplayAddLogoBlobCmd(ctx, id, partId, ingress, std::move(buffer), checksum, lsn, THullDbRecovery::NORMAL);
+        ReplayAddLogoBlobCmd(ctx, id, partId, ingress, std::move(buffer), checksum, lsn, THullDbRecoveryBase::NORMAL);
     }
 
-    void THull::AddHugeLogoBlob(
+    template <class TSstIndex>
+    void THull<TSstIndex>::AddHugeLogoBlob(
             const TActorContext &ctx,
             const TLogoBlobID &id,
             const TIngress &ingress,
             const TDiskPart &diskAddr,
             ui64 lsn)
     {
-        ReplayAddHugeLogoBlobCmd(ctx, id, ingress, diskAddr, lsn, THullDbRecovery::NORMAL);
+        ReplayAddHugeLogoBlobCmd(ctx, id, ingress, diskAddr, lsn, THullDbRecoveryBase::NORMAL);
 
         // run compaction if required
         YDB_LOG_DEBUG_CTX(ctx, VDISKP(HullDs->HullCtx->VCtx->VDiskLogPrefix, "Try to schedule fresh compaction of LogoBlobs in AddHugeLogoBlob"));
         CompactFreshLogoBlobsIfRequired(ctx);
     }
 
-    void THull::AddLogoBlob(
+    template <class TSstIndex>
+    void THull<TSstIndex>::AddLogoBlob(
             const TActorContext &ctx,
             const TLogoBlobID &id,
             const TIngress &ingress,
             const TLsnSeg &seg)
     {
         // don't block osiris logoblobs
-        ReplayAddLogoBlobCmd(ctx, id, ingress, seg.Point(), THullDbRecovery::NORMAL);
+        ReplayAddLogoBlobCmd(ctx, id, ingress, seg.Point(), THullDbRecoveryBase::NORMAL);
 
         // run compaction if required
         YDB_LOG_DEBUG_CTX(ctx, VDISKP(HullDs->HullCtx->VCtx->VDiskLogPrefix, "Try to schedule fresh compaction of LogoBlobs in AddLogoBlob with seg"));
         CompactFreshLogoBlobsIfRequired(ctx);
     }
 
-    void THull::AddBulkSst(
+    template <class TSstIndex>
+    void THull<TSstIndex>::AddBulkSst(
                 const TActorContext &ctx,
-                const TAddBulkSstEssence &essence,
+                const TAddBulkSstEssence<TSstIndex> &essence,
                 const TLsnSeg &seg)
     {
-        ReplayAddBulkSst(ctx, essence, seg, THullDbRecovery::NORMAL);
+        ReplayAddBulkSst(ctx, essence, seg, THullDbRecoveryBase::NORMAL);
     }
 
     ////////////////////////////////////////////////////////////////////////
@@ -269,7 +285,8 @@ namespace NKikimr {
             && writeSource != TWriteSource::SkeletonForceBlock;
     }
 
-    THullCheckStatus THull::CheckBlockCmdAndAllocLsn(ui64 tabletID, ui32 gen, ui64 issuerGuid, std::optional<ui32> version,
+    template <class TSstIndex>
+    THullCheckStatus THull<TSstIndex>::CheckBlockCmdAndAllocLsn(ui64 tabletID, ui32 gen, ui64 issuerGuid, std::optional<ui32> version,
             TWriteSource writeSource, ui32 *actGen, TLsnSeg *seg, bool *versionChanged) {
         const TBlocksCache::TBlockedGen g(gen, issuerGuid);
         auto res = BlocksCache.IsBlocked(tabletID, g, actGen);
@@ -306,7 +323,8 @@ namespace NKikimr {
         }
     }
 
-    void THull::AddBlockCmd(
+    template <class TSstIndex>
+    void THull<TSstIndex>::AddBlockCmd(
             const TActorContext &ctx,
             ui64 tabletID,
             ui32 gen,
@@ -315,12 +333,12 @@ namespace NKikimr {
             const THull::TReplySender &replySender)
     {
         // unconditional replay
-        ReplayAddBlockCmd(ctx, tabletID, gen, issuerGuid, lsn, THullDbRecovery::NORMAL);
+        ReplayAddBlockCmd(ctx, tabletID, gen, issuerGuid, lsn, THullDbRecoveryBase::NORMAL);
         Fields->DelayedResponses.ConfirmLsn(lsn, replySender);
 
         // run compaction if required
         YDB_LOG_DEBUG_CTX(ctx, VDISKP(HullDs->HullCtx->VCtx->VDiskLogPrefix, "Try to schedule fresh compaction of Blocks in AddBlockCmd"));
-        CompactFreshSegmentIfRequired<TKeyBlock, TMemRecBlock>(HullDs, nullptr, 0, Fields->BlocksRunTimeCtx, ctx, false,
+        CompactFreshSegmentIfRequired<TKeyBlock, TMemRecBlock>(HullDs->HullCtx, HullDs->Barriers, nullptr, 0, Fields->BlocksRunTimeCtx, ctx, false,
             Fields->AllowGarbageCollection);
     }
 
@@ -341,7 +359,8 @@ namespace NKikimr {
 
     // validate GC barrier command against existing barriers metabase (ensure that keys are coming in ascending
     // order, CollectGen/CollectStep pairs do not decrease and that keys do not repeat)
-    NKikimrProto::EReplyStatus THull::ValidateGCCmd(
+    template <class TSstIndex>
+    NKikimrProto::EReplyStatus THull<TSstIndex>::ValidateGCCmd(
             ui64 tabletID,
             ui32 channel,
             bool hard,
@@ -424,7 +443,8 @@ namespace NKikimr {
         return NKikimrProto::OK;
     }
 
-    THullCheckStatus THull::CheckGCCmdAndAllocLsn(
+    template <class TSstIndex>
+    THullCheckStatus THull<TSstIndex>::CheckGCCmdAndAllocLsn(
             const TActorContext &ctx,
             const NKikimrBlobStorage::TEvVCollectGarbage &record,
             const TBarrierIngress &ingress,
@@ -449,7 +469,7 @@ namespace NKikimr {
         }
 
         if (!record.GetIgnoreBlock()) {
-            auto blockStatus = THullDbRecovery::IsBlocked(record);
+            auto blockStatus = TBase::IsBlocked(record);
             switch (blockStatus.Status) {
                 case TBlocksCache::EStatus::OK:
                     break;
@@ -495,7 +515,8 @@ namespace NKikimr {
         return {NKikimrProto::OK, {}};
     }
 
-    void THull::AddGCCmd(
+    template <class TSstIndex>
+    void THull<TSstIndex>::AddGCCmd(
             const TActorContext &ctx,
             const NKikimrBlobStorage::TEvVCollectGarbage &record,
             const TBarrierIngress &ingress,
@@ -507,11 +528,12 @@ namespace NKikimr {
         YDB_LOG_DEBUG_CTX(ctx, VDISKP(HullDs->HullCtx->VCtx->VDiskLogPrefix, "Try to schedule fresh compaction of LogoBlobs in AddGCCmd"));
         CompactFreshLogoBlobsIfRequired(ctx);
         YDB_LOG_DEBUG_CTX(ctx, VDISKP(HullDs->HullCtx->VCtx->VDiskLogPrefix, "Try to schedule fresh compaction of Barriers in AddGCCmd"));
-        CompactFreshSegmentIfRequired<TKeyBarrier, TMemRecBarrier>(HullDs, nullptr, 0, Fields->BarriersRunTimeCtx, ctx,
+        CompactFreshSegmentIfRequired<TKeyBarrier, TMemRecBarrier>(HullDs->HullCtx, HullDs->Barriers, nullptr, 0, Fields->BarriersRunTimeCtx, ctx,
             false, Fields->AllowGarbageCollection);
     }
 
-    void THull::CollectPhantoms(
+    template <class TSstIndex>
+    void THull<TSstIndex>::CollectPhantoms(
             const TActorContext& /*ctx*/,
             const TDeque<TLogoBlobID>& phantoms,
             const TLsnSeg &seg)
@@ -526,18 +548,21 @@ namespace NKikimr {
         Y_VERIFY_S(idLsn == seg.Last + 1, HullDs->HullCtx->VCtx->VDiskLogPrefix);
     }
 
-    TLsnSeg THull::AllocateLsnForPhantoms(const TDeque<TLogoBlobID>& phantoms) {
+    template <class TSstIndex>
+    TLsnSeg THull<TSstIndex>::AllocateLsnForPhantoms(const TDeque<TLogoBlobID>& phantoms) {
         ui64 lsnAdvance = phantoms.size();
         Y_VERIFY_S(lsnAdvance > 0, HullDs->HullCtx->VCtx->VDiskLogPrefix);
         return Fields->LsnMngr->AllocLsnForHullAndSyncLog(lsnAdvance);
     }
 
-    bool THull::FastKeep(const TLogoBlobID& id, bool keepByIngress, TString *explanation) const {
+    template <class TSstIndex>
+    bool THull<TSstIndex>::FastKeep(const TLogoBlobID& id, bool keepByIngress, TString *explanation) const {
         return BarrierCache.Keep(id, keepByIngress, explanation);
     }
 
     ///////////////// STATUS REQUEST ////////////////////////////////////////////
-    void THull::StatusRequest(const TActorContext &ctx, TEvLocalStatusResult *result) {
+    template <class TSstIndex>
+    void THull<TSstIndex>::StatusRequest(const TActorContext &ctx, TEvLocalStatusResult *result) {
         Y_UNUSED(ctx);
         NKikimrBlobStorage::THullDbStatus *logoBlobStatus = result->Record.MutableLogoBlobs();
         logoBlobStatus->SetCompacted(HullDs->LogoBlobs->FullyCompacted());
@@ -550,7 +575,8 @@ namespace NKikimr {
     }
 
     ///////////////// SYNC //////////////////////////////////////////////////////
-    TLsnSeg THull::AllocateLsnForSyncDataCmd(const TString &data) {
+    template <class TSstIndex>
+    TLsnSeg THull<TSstIndex>::AllocateLsnForSyncDataCmd(const TString &data) {
         NSyncLog::TFragmentReader fragment(data);
 
         // allocate LsnSeg; we reserve a diapason of lsns since we put multiple records
@@ -580,7 +606,8 @@ namespace NKikimr {
         return seg;
     }
 
-    TLsnSeg THull::AllocateLsnForSyncDataCmd(const TFreshBatch &freshBatch) {
+    template <class TSstIndex>
+    TLsnSeg THull<TSstIndex>::AllocateLsnForSyncDataCmd(const TFreshBatch &freshBatch) {
         const ui64 logoBlobsCount = freshBatch.LogoBlobs ? freshBatch.LogoBlobs->GetSize() : 0;
         const ui64 blocksCount = freshBatch.Blocks ? freshBatch.Blocks->GetSize() : 0;
         const ui64 barriersCount = freshBatch.Barriers ? freshBatch.Barriers->GetSize() : 0;
@@ -603,7 +630,8 @@ namespace NKikimr {
         return seg;
     }
 
-    void THull::AddSyncDataCmd(
+    template <class TSstIndex>
+    void THull<TSstIndex>::AddSyncDataCmd(
             const TActorContext &ctx,
             const TString &data,
             const TLsnSeg &seg,
@@ -621,20 +649,20 @@ namespace NKikimr {
                            HullDs->HullCtx->VCtx->ShortSelfVDisk.ToString().data(),
                            HullDs->HullCtx->VCtx->Top->ToString().data());
             TLogoBlobID genId(rec->LogoBlobID(), 0); // TODO: add verify for logoBlob.PartId() == 0 after migration
-            ReplayAddLogoBlobCmd(ctx, genId, rec->Ingress, curLsn++, THullDbRecovery::NORMAL);
+            ReplayAddLogoBlobCmd(ctx, genId, rec->Ingress, curLsn++, THullDbRecoveryBase::NORMAL);
         };
         auto blockHandler = [&] (const NSyncLog::TBlockRec *rec) {
             // replay uncondititionally
-            ReplayAddBlockCmd(ctx, rec->TabletId, rec->Generation, 0, curLsn, THullDbRecovery::NORMAL);
+            ReplayAddBlockCmd(ctx, rec->TabletId, rec->Generation, 0, curLsn, THullDbRecoveryBase::NORMAL);
             Fields->DelayedResponses.ConfirmLsn(curLsn, replySender);
             ++curLsn;
         };
         auto barrierHandler = [&] (const NSyncLog::TBarrierRec *rec) {
             ReplayAddBarrierCmd(ctx, rec->TabletId, rec->Channel, rec->Gen, rec->GenCounter, rec->CollectGeneration,
-                rec->CollectStep, rec->Hard, rec->Ingress, curLsn++, THullDbRecovery::NORMAL);
+                rec->CollectStep, rec->Hard, rec->Ingress, curLsn++, THullDbRecoveryBase::NORMAL);
         };
         auto blockHandlerV2 = [&](const NSyncLog::TBlockRecV2 *rec) {
-            ReplayAddBlockCmd(ctx, rec->TabletId, rec->Generation, rec->IssuerGuid, curLsn, THullDbRecovery::NORMAL);
+            ReplayAddBlockCmd(ctx, rec->TabletId, rec->Generation, rec->IssuerGuid, curLsn, THullDbRecoveryBase::NORMAL);
             Fields->DelayedResponses.ConfirmLsn(curLsn, replySender);
             ++curLsn;
         };
@@ -649,37 +677,39 @@ namespace NKikimr {
         YDB_LOG_DEBUG_CTX(ctx, VDISKP(HullDs->HullCtx->VCtx->VDiskLogPrefix, "Try to schedule fresh compaction of LogoBlobs in AddSyncDataCmd"));
         CompactFreshLogoBlobsIfRequired(ctx);
         YDB_LOG_DEBUG_CTX(ctx, VDISKP(HullDs->HullCtx->VCtx->VDiskLogPrefix, "Try to schedule fresh compaction of Blocks in AddSyncDataCmd"));
-        CompactFreshSegmentIfRequired<TKeyBlock, TMemRecBlock>(HullDs, nullptr, 0, Fields->BlocksRunTimeCtx, ctx, false,
+        CompactFreshSegmentIfRequired<TKeyBlock, TMemRecBlock>(HullDs->HullCtx, HullDs->Barriers, nullptr, 0, Fields->BlocksRunTimeCtx, ctx, false,
             Fields->AllowGarbageCollection);
         YDB_LOG_DEBUG_CTX(ctx, VDISKP(HullDs->HullCtx->VCtx->VDiskLogPrefix, "Try to schedule fresh compaction of Barriers in AddSyncDataCmd"));
-        CompactFreshSegmentIfRequired<TKeyBarrier, TMemRecBarrier>(HullDs, nullptr, 0, Fields->BarriersRunTimeCtx, ctx,
+        CompactFreshSegmentIfRequired<TKeyBarrier, TMemRecBarrier>(HullDs->HullCtx, HullDs->Barriers, nullptr, 0, Fields->BarriersRunTimeCtx, ctx,
             false, Fields->AllowGarbageCollection);
     }
 
     // run fresh segment or fresh appendix compaction if required
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex>
     void CompactFreshIfRequired(
             const TActorContext &ctx,
-            TIntrusivePtr<THullDs> &hullDs,
-            std::shared_ptr<TLevelIndexRunTimeCtx<TKey, TMemRec>> &rtCtx,
-            TLevelIndex<TKey, TMemRec> &levelIndex,
+            const THullCtxPtr &hullCtx,
+            const TIntrusivePtr<TBarriersDs> &barriers,
+            std::shared_ptr<TLevelIndexRunTimeCtx<TKey, TMemRec, TSstIndex>> &rtCtx,
+            TLevelIndex<TKey, TMemRec, TSstIndex> &levelIndex,
             bool allowGarbageCollection)
     {
         // try to start fresh compaction
-        bool freshSegmentCompaction = CompactFreshSegmentIfRequired<TKey, TMemRec>(hullDs, nullptr, 0, rtCtx, ctx, false,
+        bool freshSegmentCompaction = CompactFreshSegmentIfRequired<TKey, TMemRec, TSstIndex>(hullCtx, barriers, nullptr, 0, rtCtx, ctx, false,
             allowGarbageCollection);
         if (!freshSegmentCompaction) {
             // if not, try to start appendix compaction
             auto cjob = levelIndex.CompactFreshAppendix();
             if (!cjob.Empty()) {
                 // we don't save actorId, because the actor we born only has Bootstrap method and that's all
-                RunFreshAppendixCompaction<TKey, TMemRec>(ctx, hullDs->HullCtx->VCtx,
+                RunFreshAppendixCompaction<TKey, TMemRec>(ctx, hullCtx->VCtx,
                         levelIndex.LIActor, std::move(cjob));
             }
         }
     }
 
-    void THull::AddSyncDataCmd(
+    template <class TSstIndex>
+    void THull<TSstIndex>::AddSyncDataCmd(
             const TActorContext &ctx,
             TFreshBatch &&freshBatch,
             const TLsnSeg &seg,
@@ -689,9 +719,9 @@ namespace NKikimr {
         if (freshBatch.LogoBlobs) {
             const ui64 logoBlobsCount = freshBatch.LogoBlobs->GetSize();
             TLsnSeg s(curLsn, curLsn + logoBlobsCount - 1);
-            ReplaySyncDataCmd_LogoBlobsBatch(ctx, std::move(freshBatch.LogoBlobs), s, THullDbRecovery::NORMAL);
+            ReplaySyncDataCmd_LogoBlobsBatch(ctx, std::move(freshBatch.LogoBlobs), s, THullDbRecoveryBase::NORMAL);
             curLsn += logoBlobsCount;
-            CompactFreshIfRequired<TKeyLogoBlob, TMemRecLogoBlob>(ctx, HullDs,
+            CompactFreshIfRequired<TKeyLogoBlob, TMemRecLogoBlob>(ctx, HullDs->HullCtx, HullDs->Barriers,
                     Fields->LogoBlobsRunTimeCtx, *HullDs->LogoBlobs, Fields->AllowGarbageCollection);
         }
 
@@ -707,62 +737,70 @@ namespace NKikimr {
                 it.Next();
             }
 
-            ReplaySyncDataCmd_BlocksBatch(ctx, std::move(freshBatch.Blocks), s, THullDbRecovery::NORMAL);
+            ReplaySyncDataCmd_BlocksBatch(ctx, std::move(freshBatch.Blocks), s, THullDbRecoveryBase::NORMAL);
             // curLsn already updated in cycle
-            CompactFreshIfRequired<TKeyBlock, TMemRecBlock>(ctx, HullDs,
+            CompactFreshIfRequired<TKeyBlock, TMemRecBlock>(ctx, HullDs->HullCtx, HullDs->Barriers,
                 Fields->BlocksRunTimeCtx, *HullDs->Blocks, Fields->AllowGarbageCollection);
         }
 
         if (freshBatch.Barriers) {
             const ui64 barriersCount = freshBatch.Barriers->GetSize();
             TLsnSeg s(curLsn, curLsn + barriersCount - 1);
-            ReplaySyncDataCmd_BarriersBatch(ctx, std::move(freshBatch.Barriers), s, THullDbRecovery::NORMAL);
+            ReplaySyncDataCmd_BarriersBatch(ctx, std::move(freshBatch.Barriers), s, THullDbRecoveryBase::NORMAL);
             curLsn += barriersCount;
-            CompactFreshIfRequired<TKeyBarrier, TMemRecBarrier>(ctx, HullDs,
+            CompactFreshIfRequired<TKeyBarrier, TMemRecBarrier>(ctx, HullDs->HullCtx, HullDs->Barriers,
                 Fields->BarriersRunTimeCtx, *HullDs->Barriers, Fields->AllowGarbageCollection);
         }
         Y_VERIFY_S(curLsn == seg.Last + 1, HullDs->HullCtx->VCtx->VDiskLogPrefix);
     }
 
-    void THull::AddLocalSyncDataInFlight(ui64 logoBlobsSize, ui64 blocksSize, ui64 barriersSize) {
+    template <class TSstIndex>
+    void THull<TSstIndex>::AddLocalSyncDataInFlight(ui64 logoBlobsSize, ui64 blocksSize, ui64 barriersSize) {
         LogoBlobSyncDataSizeInFlight += logoBlobsSize;
         BlockSyncDataSizeInFlight += blocksSize;
         BarrierSyncDataSizeInFlight += barriersSize;
     }
 
-    void THull::RemoveLocalSyncDataInFlight(ui64 logoBlobsSize, ui64 blocksSize, ui64 barriersSize) {
+    template <class TSstIndex>
+    void THull<TSstIndex>::RemoveLocalSyncDataInFlight(ui64 logoBlobsSize, ui64 blocksSize, ui64 barriersSize) {
         LogoBlobSyncDataSizeInFlight -= logoBlobsSize;
         BlockSyncDataSizeInFlight -= blocksSize;
         BarrierSyncDataSizeInFlight -= barriersSize;
     }
 
     ///////////////// GET SNAPSHOT //////////////////////////////////////////////
-    THullDsSnap THull::GetSnapshot() const {
+    template <class TSstIndex>
+    THullDsSnap<TSstIndex> THull<TSstIndex>::GetSnapshot() const {
         return HullDs->GetSnapshot(Fields->ActorSystem);
     }
 
-    THullDsSnap THull::GetIndexSnapshot() const {
+    template <class TSstIndex>
+    THullDsSnap<TSstIndex> THull<TSstIndex>::GetIndexSnapshot() const {
         return HullDs->GetIndexSnapshot();
     }
 
-    THullQuerySnap THull::GetQuerySnapshot() const {
+    template <class TSstIndex>
+    THullQuerySnap<TSstIndex> THull<TSstIndex>::GetQuerySnapshot() const {
         return HullDs->GetQuerySnapshot(Fields->ActorSystem);
     }
 
-    void THull::PermitGarbageCollection(const TActorContext& ctx) {
+    template <class TSstIndex>
+    void THull<TSstIndex>::PermitGarbageCollection(const TActorContext& ctx) {
         Fields->AllowGarbageCollection = true;
         ctx.Send(HullDs->LogoBlobs->LIActor, NActors::NewEvent<TEvPermitGarbageCollection>());
         ctx.Send(HullDs->Blocks->LIActor, NActors::NewEvent<TEvPermitGarbageCollection>());
         ctx.Send(HullDs->Barriers->LIActor, NActors::NewEvent<TEvPermitGarbageCollection>());
     }
 
-    void THull::ApplyHugeBlobSize(ui32 minHugeBlobInBytes, const TActorContext& ctx) {
+    template <class TSstIndex>
+    void THull<TSstIndex>::ApplyHugeBlobSize(ui32 minHugeBlobInBytes, const TActorContext& ctx) {
         Fields->MinHugeBlobInBytes = minHugeBlobInBytes;
         ctx.Send(HullDs->LogoBlobs->LIActor, NActors::NewEvent<TEvMinHugeBlobSizeUpdate>(minHugeBlobInBytes));
     }
 
+    template <class TSstIndex>
     template <typename TFunc>
-    void THull::ForEachFreshRecord(const TFreshAdmission& admission, TFunc&& func) const {
+    void THull<TSstIndex>::ForEachFreshRecord(const TFreshAdmission& admission, TFunc&& func) const {
         if (!admission.LogoBlobs.Empty()) {
             func(*HullDs->LogoBlobs, admission.LogoBlobs, EHullDbType::LogoBlobs);
         }
@@ -774,17 +812,18 @@ namespace NKikimr {
         }
     }
 
-    void THull::CompactFreshDbIfRequired(EHullDbType type, const TActorContext& ctx) {
+    template <class TSstIndex>
+    void THull<TSstIndex>::CompactFreshDbIfRequired(EHullDbType type, const TActorContext& ctx) {
         switch (type) {
             case EHullDbType::LogoBlobs:
                 CompactFreshLogoBlobsIfRequired(ctx);
                 break;
             case EHullDbType::Blocks:
-                CompactFreshSegmentIfRequired<TKeyBlock, TMemRecBlock>(HullDs, nullptr, 0,
+                CompactFreshSegmentIfRequired<TKeyBlock, TMemRecBlock>(HullDs->HullCtx, HullDs->Barriers, nullptr, 0,
                     Fields->BlocksRunTimeCtx, ctx, false, Fields->AllowGarbageCollection);
                 break;
             case EHullDbType::Barriers:
-                CompactFreshSegmentIfRequired<TKeyBarrier, TMemRecBarrier>(HullDs, nullptr, 0,
+                CompactFreshSegmentIfRequired<TKeyBarrier, TMemRecBarrier>(HullDs->HullCtx, HullDs->Barriers, nullptr, 0,
                     Fields->BarriersRunTimeCtx, ctx, false, Fields->AllowGarbageCollection);
                 break;
             default:
@@ -792,7 +831,8 @@ namespace NKikimr {
         }
     }
 
-    bool THull::IsFreshRotationPending(const TFreshAdmission& admission) const {
+    template <class TSstIndex>
+    bool THull<TSstIndex>::IsFreshRotationPending(const TFreshAdmission& admission) const {
         bool pending = false;
         ForEachFreshRecord(admission, [&](auto& levelIndex, const TFreshOutputEstimate&, EHullDbType) {
             pending |= levelIndex.IsFreshRotationPending();
@@ -800,7 +840,8 @@ namespace NKikimr {
         return pending;
     }
 
-    bool THull::PrepareFreshForAdmission(const TFreshAdmission& admission, const TActorContext& ctx) {
+    template <class TSstIndex>
+    bool THull<TSstIndex>::PrepareFreshForAdmission(const TFreshAdmission& admission, const TActorContext& ctx) {
         ForEachFreshRecord(admission, [&](auto& levelIndex, const TFreshOutputEstimate& record, EHullDbType type) {
             if (levelIndex.FreshWouldOutgrowSst(record) && levelIndex.CanRotateFreshCur()) {
                 levelIndex.RequestFreshSizeRotation();
@@ -811,7 +852,8 @@ namespace NKikimr {
         return !IsFreshRotationPending(admission);
     }
 
-    TFreshShortfall THull::GetFreshReservationShortfall(const TFreshAdmission& admission) const {
+    template <class TSstIndex>
+    TFreshShortfall THull<TSstIndex>::GetFreshReservationShortfall(const TFreshAdmission& admission) const {
         TFreshShortfall shortfall;
         if (!admission.LogoBlobs.Empty()) {
             shortfall.LogoBlobs = HullDs->LogoBlobs->GetFreshReservationShortfall(admission.LogoBlobs,
@@ -828,7 +870,8 @@ namespace NKikimr {
         return shortfall;
     }
 
-    void THull::AddFreshReservedChunks(const TFreshShortfall& split, const TVector<TChunkIdx>& chunks) {
+    template <class TSstIndex>
+    void THull<TSstIndex>::AddFreshReservedChunks(const TFreshShortfall& split, const TVector<TChunkIdx>& chunks) {
         Y_VERIFY_S(chunks.size() == split.Total(), HullDs->HullCtx->VCtx->VDiskLogPrefix
             << "reserved# " << chunks.size() << " requested# " << split.Total());
         auto it = chunks.begin();
@@ -843,13 +886,15 @@ namespace NKikimr {
         give(HullDs->Barriers, split.Barriers);
     }
 
-    void THull::AdmitToFresh(const TFreshAdmission& admission) {
+    template <class TSstIndex>
+    void THull<TSstIndex>::AdmitToFresh(const TFreshAdmission& admission) {
         ForEachFreshRecord(admission, [&](auto& levelIndex, const TFreshOutputEstimate& record, EHullDbType) {
             levelIndex.AdmitToFresh(record, admission.Unsequenced);
         });
     }
 
-    void THull::SequenceFresh(TFreshAdmission& admission) {
+    template <class TSstIndex>
+    void THull<TSstIndex>::SequenceFresh(TFreshAdmission& admission) {
         Y_VERIFY_S(admission.Unsequenced, HullDs->HullCtx->VCtx->VDiskLogPrefix);
         ForEachFreshRecord(admission, [&](auto& levelIndex, const TFreshOutputEstimate& record, EHullDbType) {
             levelIndex.SequenceInFresh(record);
@@ -857,7 +902,8 @@ namespace NKikimr {
         admission.Unsequenced = false;
     }
 
-    void THull::LandInFresh(const TFreshAdmission& admission, const TActorContext& ctx) {
+    template <class TSstIndex>
+    void THull<TSstIndex>::LandInFresh(const TFreshAdmission& admission, const TActorContext& ctx) {
         // A compaction that was due and only held off for records in flight is started as soon as they have
         // landed, rather than at the next scheduled check, since admission waits for it meanwhile. Nothing
         // else is started here: whether and when a compaction is due stays exactly as without admission (a small
@@ -871,9 +917,14 @@ namespace NKikimr {
         });
     }
 
-    void THull::CompactFreshLogoBlobsIfRequired(const TActorContext& ctx) {
-        CompactFreshSegmentIfRequired<TKeyLogoBlob, TMemRecLogoBlob>(HullDs, Fields->HugeBlobCtx,
+    template <class TSstIndex>
+    void THull<TSstIndex>::CompactFreshLogoBlobsIfRequired(const TActorContext& ctx) {
+        CompactFreshSegmentIfRequired<TKeyLogoBlob, TMemRecLogoBlob>(HullDs->HullCtx, HullDs->Barriers, Fields->HugeBlobCtx,
             Fields->MinHugeBlobInBytes, Fields->LogoBlobsRunTimeCtx, ctx, false, Fields->AllowGarbageCollection);
     }
+
+#define INSTANTIATE(TSstIndex) template class THull<TSstIndex>;
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

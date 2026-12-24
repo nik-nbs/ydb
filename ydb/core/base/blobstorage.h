@@ -735,6 +735,8 @@ struct TEvBlobStorage {
         EvVDiskLeaderPeerReset,
         EvUpdateReplTokenPriority,
         EvYieldReplToken,
+        EvCollectPhantomFlagThresholds,
+        EvCollectPhantomFlagThresholdsResult,
 
         EvEnd
     };

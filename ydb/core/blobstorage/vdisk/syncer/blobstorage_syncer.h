@@ -12,8 +12,10 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     class TBlobStorageGroupInfo;
     struct TSyncerData;
+    template <class TSstIndex>
     IActor* CreateSyncerActor(const TIntrusivePtr<TSyncerContext> &sc,
                               const TIntrusivePtr<TBlobStorageGroupInfo> &info,
-                              const TIntrusivePtr<TSyncerData> &syncerData);
+                              const TIntrusivePtr<TSyncerData> &syncerData,
+                              TIntrusivePtr<TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>> levelIndexLogoBlob);
 
 } // NKikimr

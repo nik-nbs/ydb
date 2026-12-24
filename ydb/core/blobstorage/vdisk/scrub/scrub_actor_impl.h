@@ -3,16 +3,19 @@
 #include "defs.h"
 #include "scrub_actor.h"
 
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
+
 namespace NKikimr {
 
     struct TEvRestoreCorruptedBlobResult;
     struct TEvNonrestoredCorruptedBlobNotify;
 
+    template <class TSstIndex>
     class TScrubCoroImpl : public TActorCoroImpl {
         using TFreshSegmentSnapshot = NKikimr::TFreshSegmentSnapshot<TKeyLogoBlob, TMemRecLogoBlob>;
         using TIndexRecordMerger = NKikimr::TIndexRecordMerger<TKeyLogoBlob, TMemRecLogoBlob>;
-        using TLevelIndexSnapshot = NKikimr::TLevelIndexSnapshot<TKeyLogoBlob, TMemRecLogoBlob>;
-        using TLevelSegment = NKikimr::TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>;
+        using TLevelIndexSnapshot = NKikimr::TLevelIndexSnapshot<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
+        using TLevelSegment = NKikimr::TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
         using TLevelSegmentPtr = TIntrusivePtr<TLevelSegment>;
 
         TString CurrentState;
@@ -70,8 +73,8 @@ namespace NKikimr {
         void AddUnreadableParts(const TLogoBlobID& fullId, NMatrix::TVectorType corrupted, TDiskPart corruptedPart);
         void UpdateUnreadableParts(const TLogoBlobID& fullId, NMatrix::TVectorType corrupted, TDiskPart corruptedPart);
         void UpdateReadableParts(const TLogoBlobID& fullId, NMatrix::TVectorType readable);
-        void Handle(TEvTakeHullSnapshotResult::TPtr ev);
-        void FilterUnreadableBlobs(THullDsSnap& snap, TBarriersSnapshot::TBarriersEssence& barriers);
+        void Handle(typename TEvTakeHullSnapshotResult<TSstIndex>::TPtr ev);
+        void FilterUnreadableBlobs(THullDsSnap<TSstIndex>& snap, TBarriersSnapshot::TBarriersEssence& barriers);
 
         ui64 GenerateRestoreCorruptedBlobQuery();
         void Handle(TAutoPtr<TEventHandle<TEvRestoreCorruptedBlobResult>> ev);
@@ -108,7 +111,7 @@ namespace NKikimr {
         // SNAPSHOT OPERATION
         ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-        std::optional<THullDsSnap> Snap;
+        std::optional<THullDsSnap<TSstIndex>> Snap;
         TIntrusivePtr<TBarriersSnapshot::TBarriersEssence> BarriersEssence;
 
         void TakeSnapshot();
