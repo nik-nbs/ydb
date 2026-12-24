@@ -10,21 +10,21 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelIndexSnapshot::TIndexBaseIterator
     ////////////////////////////////////////////////////////////////////////////
-    template <typename TKey, typename TMemRec, bool IsForward>
+    template <typename TKey, typename TMemRec, bool IsForward, typename TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
     class TIndexBaseIterator {
     protected:
         using TIndexRecordMerger = ::NKikimr::TIndexRecordMerger<TKey, TMemRec>;
 
         using TIterator = std::conditional_t<IsForward,
-                            typename TLevelIndexSnapshot<TKey, TMemRec>::TForwardIterator,
-                            typename TLevelIndexSnapshot<TKey, TMemRec>::TBackwardIterator>;
+                            typename TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>::TForwardIterator,
+                            typename TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>::TBackwardIterator>;
 
         TIndexRecordMerger Merger;
         TIterator It;
         std::optional<TKey> CurrentKey;
 
     public:
-        TIndexBaseIterator(const THullCtxPtr &hullCtx, const TLevelIndexSnapshot<TKey, TMemRec> *levelSnap)
+        TIndexBaseIterator(const THullCtxPtr &hullCtx, const TLevelIndexSnapshot<TKey, TMemRec, TSstIndex> *levelSnap)
             : Merger(hullCtx->VCtx->Top->GType)
             , It(hullCtx, levelSnap)
         {}
@@ -70,12 +70,12 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelIndexSnapshot::TIndexForwardIterator
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TLevelIndexSnapshot<TKey, TMemRec>::TIndexForwardIterator :
-        public TIndexBaseIterator<TKey, TMemRec, true> {
+    template <class TKey, class TMemRec, class TSstIndex>
+    class TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>::TIndexForwardIterator :
+        public TIndexBaseIterator<TKey, TMemRec, true, TSstIndex> {
 
     public:
-        using TBase = TIndexBaseIterator<TKey, TMemRec, true>;
+        using TBase = TIndexBaseIterator<TKey, TMemRec, true, TSstIndex>;
 
         TIndexForwardIterator(const THullCtxPtr &hullCtx, const TLevelIndexSnapshot *levelSnap)
             : TBase(hullCtx, levelSnap)
@@ -98,12 +98,12 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelIndexSnapshot::TIndexBackwardIterator
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TLevelIndexSnapshot<TKey, TMemRec>::TIndexBackwardIterator :
-        public TIndexBaseIterator<TKey, TMemRec, false> {
+    template <class TKey, class TMemRec, class TSstIndex>
+    class TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>::TIndexBackwardIterator :
+        public TIndexBaseIterator<TKey, TMemRec, false, TSstIndex> {
 
     public:
-        using TBase = TIndexBaseIterator<TKey, TMemRec, false>;
+        using TBase = TIndexBaseIterator<TKey, TMemRec, false, TSstIndex>;
 
         TIndexBackwardIterator(const THullCtxPtr &hullCtx, const TLevelIndexSnapshot *levelSnap)
             : TBase(hullCtx, levelSnap)

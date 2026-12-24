@@ -16,8 +16,6 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     template <class TAggr, class TKey, class TMemRec>
     class TDbStatRecordMerger {
-        using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec>;
-
     public:
         explicit TDbStatRecordMerger(TAggr* aggr)
             : Aggr(aggr)
@@ -27,6 +25,7 @@ namespace NKikimr {
             Aggr->UpdateFreshRecord(memRec, data, key, lsn);
         }
 
+        template <class TLevelSegment>
         void AddFromSegment(const TMemRec& memRec, const TDiskPart* outbound, const TKey& key,
                 ui64 circaLsn, const TLevelSegment* sst) {
             Aggr->UpdateLevelRecord(memRec, outbound, key, circaLsn, sst);
@@ -45,15 +44,15 @@ namespace NKikimr {
     // Traversing LevelIndex Database per fresh segment, per Sst, usefull
     // for gathering info disregarding garbage collection
     ////////////////////////////////////////////////////////////////////////////
-    template <class TAggr, class TKey, class TMemRec>
+    template <class TAggr, class TKey, class TMemRec, class TSstIndex>
     void TraverseDbWithoutMerge(
             const TIntrusivePtr<THullCtx> &hullCtx,
             TAggr *aggr,
-            ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec> snap)
+            ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex> snap)
     {
-        using TLevelSliceSnapshot = ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec>;
+        using TLevelSliceSnapshot = ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec, TSstIndex>;
         using TSstIterator = typename TLevelSliceSnapshot::TSstIterator;
-        using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec>;
+        using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>;
         using TMemIterator = typename TLevelSegment::TMemIterator;
         using TLevelSstPtr = typename TLevelSegment::TLevelSstPtr;
         using TFreshSegmentSnapshot = ::NKikimr::TFreshSegmentSnapshot<TKey, TMemRec>;
@@ -101,18 +100,18 @@ namespace NKikimr {
     // The returned key is independent of a snapshot and can therefore be used
     // to resume after the old snapshot is released and a new one is acquired.
     ////////////////////////////////////////////////////////////////////////////
-    template <class TAggr, class TKey, class TMemRec, class TShouldStop>
+    template <class TAggr, class TKey, class TMemRec, class TSstIndex, class TShouldStop>
     std::optional<TDbStatYieldedState<TKey, TMemRec>> TraverseDbWithoutMergeImpl(
             const TIntrusivePtr<THullCtx>& hullCtx,
             TAggr* aggr,
-            const ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>& snap,
+            const ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>& snap,
             std::optional<TDbStatYieldedState<TKey, TMemRec>> yieldedState,
             std::optional<TDbStatYieldPolicy> yieldPolicy,
             TShouldStop&& shouldStop,
             TIntrusivePtr<NMonotonic::IMonotonicTimeProvider> monotonicTimeProvider = {})
     {
         using TYieldedState = TDbStatYieldedState<TKey, TMemRec>;
-        using TBackwardIterator = typename TLevelIndexSnapshot<TKey, TMemRec>::TBackwardIterator;
+        using TBackwardIterator = typename TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>::TBackwardIterator;
 
         TBackwardIterator iterator(hullCtx, &snap);
 
@@ -148,11 +147,11 @@ namespace NKikimr {
         return std::nullopt;
     }
 
-    template <class TAggr, class TKey, class TMemRec>
+    template <class TAggr, class TKey, class TMemRec, class TSstIndex>
     std::optional<TDbStatYieldedState<TKey, TMemRec>> TraverseDbWithoutMerge(
             const TIntrusivePtr<THullCtx>& hullCtx,
             TAggr* aggr,
-            const ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>& snap,
+            const ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>& snap,
             std::optional<TDbStatYieldedState<TKey, TMemRec>> yieldedState,
             std::optional<TDbStatYieldPolicy> yieldPolicy,
             TIntrusivePtr<NMonotonic::IMonotonicTimeProvider> monotonicTimeProvider = {})
@@ -167,11 +166,11 @@ namespace NKikimr {
             std::move(monotonicTimeProvider));
     }
 
-    template <class TAggr, class TKey, class TMemRec, class TShouldStop>
+    template <class TAggr, class TKey, class TMemRec, class TSstIndex, class TShouldStop>
     std::optional<TDbStatYieldedState<TKey, TMemRec>> TraverseDbWithoutMergeUntil(
             const TIntrusivePtr<THullCtx>& hullCtx,
             TAggr* aggr,
-            const ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>& snap,
+            const ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>& snap,
             std::optional<TDbStatYieldedState<TKey, TMemRec>> yieldedState,
             std::optional<TDbStatYieldPolicy> yieldPolicy,
             TShouldStop&& shouldStop,
@@ -193,14 +192,14 @@ namespace NKikimr {
     // TDbDumper
     // The class makes a dump of a Hull Database for introspection purposes
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
     class TDbDumper {
     private:
-        using TLevelIndex = ::NKikimr::TLevelIndex<TKey, TMemRec>;
-        using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>;
-        using TLevelSliceSnapshot = ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec>;
+        using TLevelIndex = ::NKikimr::TLevelIndex<TKey, TMemRec, TSstIndex>;
+        using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>;
+        using TLevelSliceSnapshot = ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec, TSstIndex>;
         using TSstIterator = typename TLevelSliceSnapshot::TSstIterator;
-        using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec>;
+        using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>;
         using TMemIterator = typename TLevelSegment::TMemIterator;
         using TLevelSstPtr = typename TLevelSegment::TLevelSstPtr;
         using TFreshSegmentSnapshot = ::NKikimr::TFreshSegmentSnapshot<TKey, TMemRec>;
@@ -215,10 +214,18 @@ namespace NKikimr {
                 , Channel(channel)
             {}
 
-            // default implementation
             bool Check(const TKey &key) const {
-                Y_UNUSED(key);
-                return true;
+                if constexpr (std::is_same_v<TKey, TKeyLogoBlob>) {
+                    const auto &id = key.LogoBlobID();
+                    return id.TabletID() == TabletId && id.Channel() == Channel;
+                } else if constexpr (std::is_same_v<TKey, TKeyBarrier>) {
+                    return key.TabletId == TabletId && key.Channel == Channel;
+                } else if constexpr (std::is_same_v<TKey, TKeyBlock>) {
+                    return key.TabletId == TabletId;
+                } else {
+                    Y_UNUSED(key);
+                    return true;
+                }
             }
 
             void Output(IOutputStream &str) const {
@@ -352,16 +359,19 @@ namespace NKikimr {
             }
         }
 
-        // default implementation
         static TString IngressToString(const TBlobStorageGroupInfo::TTopology *top,
                                        const TVDiskIdShort &vdisk,
                                        const TKey &key,
                                        const TMemRec &memRec) {
-            Y_UNUSED(top);
-            Y_UNUSED(vdisk);
-            Y_UNUSED(key);
-            Y_UNUSED(memRec);
-            return TString();
+            if constexpr (std::is_same_v<TKey, TKeyLogoBlob>) {
+                return memRec.GetIngress().ToString(top, vdisk, key.LogoBlobID());
+            } else {
+                Y_UNUSED(top);
+                Y_UNUSED(vdisk);
+                Y_UNUSED(key);
+                Y_UNUSED(memRec);
+                return TString();
+            }
         }
 
     public:
@@ -423,34 +433,5 @@ namespace NKikimr {
         TMaybe<TSstIterator> SstIt;
         TMaybe<TMemIterator> MemIt;
     };
-
-    template <>
-    inline TString
-    TDbDumper<TKeyLogoBlob, TMemRecLogoBlob>::IngressToString(const TBlobStorageGroupInfo::TTopology *top,
-                                                              const TVDiskIdShort &vdisk,
-                                                              const TKeyLogoBlob &key,
-                                                              const TMemRecLogoBlob &memRec) {
-        return memRec.GetIngress().ToString(top, vdisk, key.LogoBlobID());
-    }
-
-    // specialization for TDbDumper::TConstraint::Check
-    template <>
-    inline bool
-    TDbDumper<TKeyLogoBlob, TMemRecLogoBlob>::TConstraint::Check(const TKeyLogoBlob &key) const {
-        const auto &id = key.LogoBlobID();
-        return id.TabletID() == TabletId && id.Channel() == Channel;
-    }
-
-    template <>
-    inline bool
-    TDbDumper<TKeyBarrier, TMemRecBarrier>::TConstraint::Check(const TKeyBarrier &key) const {
-        return key.TabletId == TabletId && key.Channel == Channel;
-    }
-
-    template <>
-    inline bool
-    TDbDumper<TKeyBlock, TMemRecBlock>::TConstraint::Check(const TKeyBlock &key) const {
-        return key.TabletId == TabletId;
-    }
 
 } // NKikimr

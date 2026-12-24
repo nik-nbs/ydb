@@ -10,10 +10,16 @@ namespace NKikimr {
 
     Y_UNIT_TEST_SUITE(TBlobStorageBlocksCacheTest) {
 
-        Y_UNIT_TEST(FindMaxPersistentAndInFlight) {
+        // An empty cache, ready to use
+        struct TBlocksCacheFixture : public NUnitTest::TBaseFixture {
             TBlocksCache c;
-            c.Build(nullptr);
 
+            TBlocksCacheFixture() {
+                c.Build(nullptr, nullptr);
+            }
+        };
+
+        Y_UNIT_TEST_F(FindMaxPersistentAndInFlight, TBlocksCacheFixture) {
             ui32 generation = 0;
             ui64 lsn = 0;
             std::tie(generation, lsn) = c.FindMax(17);
@@ -36,9 +42,7 @@ namespace NKikimr {
             UNIT_ASSERT_VALUES_EQUAL(lsn, 0);
         }
 
-        Y_UNIT_TEST(FindMaxRepeatedPersistedIssuer) {
-            TBlocksCache c;
-            c.Build(nullptr);
+        Y_UNIT_TEST_F(FindMaxRepeatedPersistedIssuer, TBlocksCacheFixture) {
             c.UpdatePersistent(17, {2, 123});
             UNIT_ASSERT(c.IsBlocked(17, {2, 123}).Status == TBlocksCache::EStatus::OK);
             c.UpdateInFlight(17, {2, 123}, 500);
@@ -47,9 +51,7 @@ namespace NKikimr {
             UNIT_ASSERT_VALUES_EQUAL(lsn, 0);
         }
 
-        Y_UNIT_TEST(FindMaxRepeatedInFlightIssuer) {
-            TBlocksCache c;
-            c.Build(nullptr);
+        Y_UNIT_TEST_F(FindMaxRepeatedInFlightIssuer, TBlocksCacheFixture) {
             c.UpdateInFlight(17, {2, 123}, 500);
             UNIT_ASSERT(c.IsBlocked(17, {2, 123}).Status == TBlocksCache::EStatus::OK);
             c.UpdateInFlight(17, {2, 123}, 501);
@@ -59,9 +61,7 @@ namespace NKikimr {
             UNIT_ASSERT_VALUES_EQUAL(lsn, 0);
         }
 
-        Y_UNIT_TEST(FindMaxSyncedDuplicateVersion) {
-            TBlocksCache c;
-            c.Build(nullptr);
+        Y_UNIT_TEST_F(FindMaxSyncedDuplicateVersion, TBlocksCacheFixture) {
             const ui64 tabletId = ~ui64(17);
             c.UpdateInFlight(tabletId, {2, 0}, 500);
             c.UpdateInFlight(tabletId, {2, 0}, 501);
@@ -71,9 +71,7 @@ namespace NKikimr {
             UNIT_ASSERT_VALUES_EQUAL(lsn, 0);
         }
 
-        Y_UNIT_TEST(FindMaxSyncedOlderVersion) {
-            TBlocksCache c;
-            c.Build(nullptr);
+        Y_UNIT_TEST_F(FindMaxSyncedOlderVersion, TBlocksCacheFixture) {
             const ui64 tabletId = ~ui64(17);
             c.UpdateInFlight(tabletId, {4, 0}, 500);
             c.UpdateInFlight(tabletId, {3, 0}, 501);
@@ -83,10 +81,7 @@ namespace NKikimr {
             UNIT_ASSERT_VALUES_EQUAL(lsn, 0);
         }
 
-        Y_UNIT_TEST(LegacyAndModern) {
-            TBlocksCache c;
-            c.Build(nullptr);
-
+        Y_UNIT_TEST_F(LegacyAndModern, TBlocksCacheFixture) {
             c.UpdateLegacy(17, {1, 0});
             UNIT_ASSERT(!c.IsBlockedLegacy(17, {2, 0}));
             c.UpdateLegacy(17, {2, 0});
@@ -103,10 +98,7 @@ namespace NKikimr {
             UNIT_ASSERT(res.Status == TBlocksCache::EStatus::BLOCKED_PERS);
         }
 
-        Y_UNIT_TEST(DeepInFlight) {
-            TBlocksCache c;
-            c.Build(nullptr);
-
+        Y_UNIT_TEST_F(DeepInFlight, TBlocksCacheFixture) {
             c.UpdateInFlight(17, {1, 0}, 400);
             c.CommitInFlight(17, {1, 0}, 400);
             auto res = c.IsBlocked(17, {1, 0});
@@ -142,10 +134,7 @@ namespace NKikimr {
             UNIT_ASSERT(res.Status == TBlocksCache::EStatus::OK);
         }
 
-        Y_UNIT_TEST(Repeat) {
-            TBlocksCache c;
-            c.Build(nullptr);
-
+        Y_UNIT_TEST_F(Repeat, TBlocksCacheFixture) {
             c.UpdateInFlight(17, {1, 0}, 400);
             c.CommitInFlight(17, {1, 0}, 400);
             auto res = c.IsBlocked(17, {1, 0});
@@ -176,10 +165,7 @@ namespace NKikimr {
             UNIT_ASSERT(res.Status == TBlocksCache::EStatus::BLOCKED_PERS);
         }
 
-        Y_UNIT_TEST(PutIntoPast) {
-            TBlocksCache c;
-            c.Build(nullptr);
-
+        Y_UNIT_TEST_F(PutIntoPast, TBlocksCacheFixture) {
             c.UpdateInFlight(17, {2, 0}, 400);
             c.CommitInFlight(17, {2, 0}, 400);
             auto res = c.IsBlocked(17, {2, 0});
@@ -223,10 +209,7 @@ namespace NKikimr {
             UNIT_ASSERT(!c.IsInFlight());
         }
 
-        Y_UNIT_TEST(PutDeepIntoPast) {
-            TBlocksCache c;
-            c.Build(nullptr);
-
+        Y_UNIT_TEST_F(PutDeepIntoPast, TBlocksCacheFixture) {
             c.UpdateInFlight(17, {3, 0}, 400);
             c.CommitInFlight(17, {3, 0}, 400);
             auto res = c.IsBlocked(17, {3, 0});
@@ -250,10 +233,7 @@ namespace NKikimr {
             UNIT_ASSERT(!c.IsInFlight());
         }
 
-        Y_UNIT_TEST(MultipleTables) {
-            TBlocksCache c;
-            c.Build(nullptr);
-
+        Y_UNIT_TEST_F(MultipleTables, TBlocksCacheFixture) {
             c.UpdateInFlight(17, {3, 0}, 400);
             c.UpdateInFlight(20, {5, 0}, 410);
 

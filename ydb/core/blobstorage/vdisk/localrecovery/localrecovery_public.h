@@ -17,6 +17,7 @@ namespace NKikimr {
 
     class TVDiskContext;
     struct TSyncerData;
+    template <class TSstIndex>
     class THullDbRecovery;
     struct TVDiskConfig;
     class TPDiskCtx;
@@ -43,7 +44,6 @@ namespace NKikimr {
         std::unique_ptr<NSyncLog::TSyncLogRepaired> RepairedSyncLog;
         std::shared_ptr<NHuge::THullHugeKeeperPersState> RepairedHuge;
         TIntrusivePtr<TSyncerData> SyncerData;
-        std::shared_ptr<THullDbRecovery> Uncond;
         std::shared_ptr<TPDiskCtx> PDiskCtx;
         TIntrusivePtr<THullCtx> HullCtx;
         std::shared_ptr<THugeBlobCtx> HugeBlobCtx;
@@ -61,7 +61,6 @@ namespace NKikimr {
                              std::unique_ptr<NSyncLog::TSyncLogRepaired> repairedSyncLog,
                              std::shared_ptr<NHuge::THullHugeKeeperPersState> repairedHuge,
                              TIntrusivePtr<TSyncerData> syncerData,
-                             std::shared_ptr<THullDbRecovery> &&reparedHullDb,
                              const TPDiskCtxPtr &pdiskCtx,
                              TIntrusivePtr<THullCtx> &hullCtx,
                              std::shared_ptr<THugeBlobCtx> &hugeBlobCtx,
@@ -76,9 +75,20 @@ namespace NKikimr {
         ~TEvLocalRecoveryDone();
     };
 
+    // The same event together with the recovered database, in the SST index form of the VDisk
+    template <class TSstIndex>
+    struct TEvLocalRecoveryDoneT : public TEvBlobStorage::TEvLocalRecoveryDone {
+        using TPtr = TAutoPtr<NActors::TEventHandle<TEvLocalRecoveryDoneT>>;
+
+        using TEvLocalRecoveryDone::TEvLocalRecoveryDone;
+
+        std::shared_ptr<THullDbRecovery<TSstIndex>> HullDb;
+    };
+
     ////////////////////////////////////////////////////////////////////////////
     // CreateDatabaseLocalRecoveryActor
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor* CreateDatabaseLocalRecoveryActor(
                 const TIntrusivePtr<TVDiskContext> &vctx,
                 const TIntrusivePtr<TVDiskConfig> &config,

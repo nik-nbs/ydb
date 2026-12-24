@@ -1,4 +1,5 @@
 #include "skeleton_loggedrec.h"
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/blobstorage/vdisk/hullop/blobstorage_hull.h>
 #include <ydb/core/blobstorage/vdisk/common/vdisk_response.h>
 #include <ydb/core/blobstorage/vdisk/common/circlebufresize.h>
@@ -10,7 +11,8 @@ namespace NKikimr {
     // ILoggedRec -- interface for a record that has been written to the
     // recovery log.
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    ILoggedRec::ILoggedRec(TLsnSeg seg, bool confirmSyncLogAlso)
+    template <class TSstIndex>
+    ILoggedRec<TSstIndex>::ILoggedRec(TLsnSeg seg, bool confirmSyncLogAlso)
         : Seg(seg)
         , ConfirmSyncLogAlso(confirmSyncLogAlso)
     {}
@@ -18,7 +20,8 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecVPut -- incapsulates TEvVPut replay action (for small blobs)
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    TLoggedRecVPut::TLoggedRecVPut(
+    template <class TSstIndex>
+    TLoggedRecVPut<TSstIndex>::TLoggedRecVPut(
             TLsnSeg seg,
             bool confirmSyncLogAlso,
             const TLogoBlobID &id,
@@ -33,7 +36,7 @@ namespace NKikimr {
             const TVDiskID& vdiskId,
             const TIntrusivePtr<TVDiskConfig>& config,
             const TVDiskContextPtr& vctx)
-        : ILoggedRec(seg, confirmSyncLogAlso)
+        : ILoggedRec<TSstIndex>(seg, confirmSyncLogAlso)
         , Id(id)
         , Ingress(ingress)
         , Buffer(std::move(buffer))
@@ -53,9 +56,10 @@ namespace NKikimr {
         }
     }
 
-    void TLoggedRecVPut::Replay(THull &hull, const TActorContext &ctx) {
+    template <class TSstIndex>
+    void TLoggedRecVPut<TSstIndex>::Replay(THull<TSstIndex> &hull, const TActorContext &ctx) {
         TLogoBlobID genId(Id, 0);
-        hull.AddLogoBlob(ctx, genId, Id.PartId(), Ingress, Buffer, Checksum, Seg.Point());
+        hull.AddLogoBlob(ctx, genId, Id.PartId(), Ingress, Buffer, Checksum, this->Seg.Point());
 
         YDB_LOG_DEBUG_CTX_COMP(ctx, NKikimrServices::BS_VDISK_PUT, "TEvVPut: reply;",
             {"VDiskLogPrefix", hull.GetHullCtx()->VCtx->VDiskLogPrefix},
@@ -68,14 +72,16 @@ namespace NKikimr {
         SendVDiskResponse(ctx, Recipient, Result.release(), RecipientCookie, vCtx, HandleClass);
     }
 
-    NWilson::TTraceId TLoggedRecVPut::GetTraceId() const {
+    template <class TSstIndex>
+    NWilson::TTraceId TLoggedRecVPut<TSstIndex>::GetTraceId() const {
         return Span.GetTraceId();
     }
 
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecVPut -- incapsulates TEvVPut replay action (for small blobs)
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    TLoggedRecVMultiPutItem::TLoggedRecVMultiPutItem(
+    template <class TSstIndex>
+    TLoggedRecVMultiPutItem<TSstIndex>::TLoggedRecVMultiPutItem(
             TLsnSeg seg,
             bool confirmSyncLogAlso,
             const TLogoBlobID &id,
@@ -90,7 +96,7 @@ namespace NKikimr {
             const TVDiskID& vdiskId,
             const TIntrusivePtr<TVDiskConfig>& config,
             const TVDiskContextPtr& vctx)
-        : ILoggedRec(seg, confirmSyncLogAlso)
+        : ILoggedRec<TSstIndex>(seg, confirmSyncLogAlso)
         , Id(id)
         , Ingress(ingress)
         , Buffer(std::move(buffer))
@@ -109,9 +115,10 @@ namespace NKikimr {
         }
     }
 
-    void TLoggedRecVMultiPutItem::Replay(THull &hull, const TActorContext &ctx) {
+    template <class TSstIndex>
+    void TLoggedRecVMultiPutItem<TSstIndex>::Replay(THull<TSstIndex> &hull, const TActorContext &ctx) {
         TLogoBlobID genId(Id, 0);
-        hull.AddLogoBlob(ctx, genId, Id.PartId(), Ingress, Buffer, Checksum, Seg.Point());
+        hull.AddLogoBlob(ctx, genId, Id.PartId(), Ingress, Buffer, Checksum, this->Seg.Point());
 
         Span.EndOk();
         if (Result.Batch) {
@@ -126,14 +133,16 @@ namespace NKikimr {
         }
     }
 
-    NWilson::TTraceId TLoggedRecVMultiPutItem::GetTraceId() const {
+    template <class TSstIndex>
+    NWilson::TTraceId TLoggedRecVMultiPutItem<TSstIndex>::GetTraceId() const {
         return Span.GetTraceId();
     }
 
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecVPut -- incapsulates TEvVPut replay action (for huge blobs)
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    TLoggedRecVPutHuge::TLoggedRecVPutHuge(
+    template <class TSstIndex>
+    TLoggedRecVPutHuge<TSstIndex>::TLoggedRecVPutHuge(
             TLsnSeg seg,
             bool confirmSyncLogAlso,
             const TActorId &hugeKeeperId,
@@ -141,7 +150,7 @@ namespace NKikimr {
             const TVDiskID& vdiskId,
             const TIntrusivePtr<TVDiskConfig>& config,
             const TVDiskContextPtr& vctx)
-        : ILoggedRec(seg, confirmSyncLogAlso)
+        : ILoggedRec<TSstIndex>(seg, confirmSyncLogAlso)
         , HugeKeeperId(hugeKeeperId)
         , Ev(ev)
         , Span(TWilson::VDiskInternals, std::move(Ev->TraceId), "VDisk.Log.PutHuge")
@@ -156,14 +165,15 @@ namespace NKikimr {
         }
     }
 
-    void TLoggedRecVPutHuge::Replay(THull &hull, const TActorContext &ctx) {
+    template <class TSstIndex>
+    void TLoggedRecVPutHuge<TSstIndex>::Replay(THull<TSstIndex> &hull, const TActorContext &ctx) {
         TEvHullLogHugeBlob *msg = Ev->Get();
 
         TLogoBlobID genId(msg->LogoBlobID, 0);
-        hull.AddHugeLogoBlob(ctx, genId, msg->Ingress, msg->HugeBlob, Seg.Point());
+        hull.AddHugeLogoBlob(ctx, genId, msg->Ingress, msg->HugeBlob, this->Seg.Point());
         // notify huge keeper
         if (msg->HugeBlob != TDiskPart()) {
-            ctx.Send(HugeKeeperId, NActors::NewEvent<TEvHullHugeBlobLogged>(msg->WriteId, msg->HugeBlob, Seg.Point(), true));
+            ctx.Send(HugeKeeperId, NActors::NewEvent<TEvHullHugeBlobLogged>(msg->WriteId, msg->HugeBlob, this->Seg.Point(), true));
         }
 
         YDB_LOG_DEBUG_CTX_COMP(ctx, NKikimrServices::BS_VDISK_PUT, "TEvVPut: false",
@@ -178,7 +188,8 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecVBlock -- incapsulates TEvVBlock replay action
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    TLoggedRecVBlock::TLoggedRecVBlock(
+    template <class TSstIndex>
+    TLoggedRecVBlock<TSstIndex>::TLoggedRecVBlock(
             TLsnSeg seg,
             bool confirmSyncLogAlso,
             ui64 tabletId,
@@ -187,7 +198,7 @@ namespace NKikimr {
             std::unique_ptr<TEvBlobStorage::TEvVBlockResult> result,
             const TActorId &recipient,
             ui64 recipientCookie)
-        : ILoggedRec(seg, confirmSyncLogAlso)
+        : ILoggedRec<TSstIndex>(seg, confirmSyncLogAlso)
         , TabletId(tabletId)
         , Gen(gen)
         , IssuerGuid(issuerGuid)
@@ -196,13 +207,14 @@ namespace NKikimr {
         , RecipientCookie(recipientCookie)
     {}
 
-    void TLoggedRecVBlock::Replay(THull &hull, const TActorContext &ctx) {
+    template <class TSstIndex>
+    void TLoggedRecVBlock<TSstIndex>::Replay(THull<TSstIndex> &hull, const TActorContext &ctx) {
         const auto& vCtx = hull.GetHullCtx()->VCtx;
         auto replySender = [&ctx, &vCtx] (const TActorId &id, ui64 cookie, NWilson::TTraceId, IEventBase *msg) {
             SendVDiskResponse(ctx, id, msg, cookie, vCtx, {});
         };
 
-        hull.AddBlockCmd(ctx, TabletId, Gen, IssuerGuid, Seg.Point(), replySender);
+        hull.AddBlockCmd(ctx, TabletId, Gen, IssuerGuid, this->Seg.Point(), replySender);
 
         if (Result) {
             YDB_LOG_DEBUG_CTX_COMP(ctx, NKikimrServices::BS_VDISK_BLOCK, "TEvVBlock",
@@ -216,22 +228,24 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecVCollectGarbage -- incapsulates TEvVCollectGarbage replay action
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    TLoggedRecVCollectGarbage::TLoggedRecVCollectGarbage(
+    template <class TSstIndex>
+    TLoggedRecVCollectGarbage<TSstIndex>::TLoggedRecVCollectGarbage(
             TLsnSeg seg,
             bool confirmSyncLogAlso,
             TBarrierIngress ingress,
             std::unique_ptr<TEvBlobStorage::TEvVCollectGarbageResult> result,
             TEvBlobStorage::TEvVCollectGarbage::TPtr origEv)
-        : ILoggedRec(seg, confirmSyncLogAlso)
+        : ILoggedRec<TSstIndex>(seg, confirmSyncLogAlso)
         , Ingress(ingress)
         , Result(std::move(result))
         , OrigEv(origEv)
         , Span(TWilson::VDiskInternals, std::move(OrigEv->TraceId), "VDisk.LoggedRecVCollectGarbage")
     {}
 
-    void TLoggedRecVCollectGarbage::Replay(THull &hull, const TActorContext &ctx) {
+    template <class TSstIndex>
+    void TLoggedRecVCollectGarbage<TSstIndex>::Replay(THull<TSstIndex> &hull, const TActorContext &ctx) {
         NKikimrBlobStorage::TEvVCollectGarbage &record = OrigEv->Get()->Record;
-        hull.AddGCCmd(ctx, record, Ingress, Seg);
+        hull.AddGCCmd(ctx, record, Ingress, this->Seg);
 
         YDB_LOG_DEBUG_CTX_COMP(ctx, NKikimrServices::BS_VDISK_GC, "TEvVCollectGarbage",
             {"VDiskLogPrefix", hull.GetHullCtx()->VCtx->VDiskLogPrefix},
@@ -245,20 +259,22 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecLocalSyncData -- incapsulates TEvLocalSyncData replay action
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    TLoggedRecLocalSyncData::TLoggedRecLocalSyncData(
+    template <class TSstIndex>
+    TLoggedRecLocalSyncData<TSstIndex>::TLoggedRecLocalSyncData(
             TLsnSeg seg,
             bool confirmSyncLogAlso,
             std::unique_ptr<TEvLocalSyncDataResult> result,
             TEvLocalSyncData::TPtr origEv,
             TActorId syncLogActorId)
-        : ILoggedRec(seg, confirmSyncLogAlso)
+        : ILoggedRec<TSstIndex>(seg, confirmSyncLogAlso)
         , Result(std::move(result))
         , OrigEv(origEv)
         , Span(TWilson::VDiskInternals, std::move(OrigEv->TraceId), "VDisk.LoggedRecLocalSyncData")
         , SyncLogActorId(syncLogActorId)
     {}
 
-    void TLoggedRecLocalSyncData::Replay(THull &hull, const TActorContext &ctx) {
+    template <class TSstIndex>
+    void TLoggedRecLocalSyncData<TSstIndex>::Replay(THull<TSstIndex> &hull, const TActorContext &ctx) {
         const auto& vCtx = hull.GetHullCtx()->VCtx;
         auto replySender = [&ctx, &vCtx] (const TActorId &id, ui64 cookie, NWilson::TTraceId, IEventBase *msg) {
             SendVDiskResponse(ctx, id, msg, cookie, vCtx, {});
@@ -268,9 +284,9 @@ namespace NKikimr {
             OrigEv->Get()->LogoBlobsSize, OrigEv->Get()->BlocksSize, OrigEv->Get()->BarriersSize);
 
 #ifdef UNPACK_LOCALSYNCDATA
-        hull.AddSyncDataCmd(ctx, std::move(OrigEv->Get()->Extracted), Seg, replySender);
+        hull.AddSyncDataCmd(ctx, std::move(OrigEv->Get()->Extracted), this->Seg, replySender);
 #else
-        hull.AddSyncDataCmd(ctx, OrigEv->Get()->Data, Seg, replySender);
+        hull.AddSyncDataCmd(ctx, OrigEv->Get()->Data, this->Seg, replySender);
 #endif
         Span.EndOk();
         SendVDiskResponse(ctx, OrigEv->Sender, Result.release(), OrigEv->Cookie, vCtx, {});
@@ -280,20 +296,22 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecAnubisOsirisPut -- incapsulates TEvAnubisOsirisPut replay action
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    TLoggedRecAnubisOsirisPut::TLoggedRecAnubisOsirisPut(
+    template <class TSstIndex>
+    TLoggedRecAnubisOsirisPut<TSstIndex>::TLoggedRecAnubisOsirisPut(
             TLsnSeg seg,
             bool confirmSyncLogAlso,
             const THullDbInsert &insert,
             std::unique_ptr<TEvAnubisOsirisPutResult> result,
             TEvAnubisOsirisPut::TPtr origEv)
-        : ILoggedRec(seg, confirmSyncLogAlso)
+        : ILoggedRec<TSstIndex>(seg, confirmSyncLogAlso)
         , Insert(insert)
         , Result(std::move(result))
         , OrigEv(origEv)
     {}
 
-    void TLoggedRecAnubisOsirisPut::Replay(THull &hull, const TActorContext &ctx) {
-        hull.AddLogoBlob(ctx, Insert.Id, Insert.Ingress, Seg);
+    template <class TSstIndex>
+    void TLoggedRecAnubisOsirisPut<TSstIndex>::Replay(THull<TSstIndex> &hull, const TActorContext &ctx) {
+        hull.AddLogoBlob(ctx, Insert.Id, Insert.Ingress, this->Seg);
         const auto& vCtx = hull.GetHullCtx()->VCtx;
         SendVDiskResponse(ctx, OrigEv->Sender, Result.release(), OrigEv->Cookie, vCtx, {});
     }
@@ -301,17 +319,19 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecPhantoms -- incapsulates TEvDetectedPhantomBlob replay action
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    TLoggedRecPhantoms::TLoggedRecPhantoms(
+    template <class TSstIndex>
+    TLoggedRecPhantoms<TSstIndex>::TLoggedRecPhantoms(
             TLsnSeg seg,
             bool confirmSyncLogAlso,
             TEvDetectedPhantomBlob::TPtr origEv)
-        : ILoggedRec(seg, confirmSyncLogAlso)
+        : ILoggedRec<TSstIndex>(seg, confirmSyncLogAlso)
         , OrigEv(origEv)
     {}
 
-    void TLoggedRecPhantoms::Replay(THull &hull, const TActorContext &ctx) {
+    template <class TSstIndex>
+    void TLoggedRecPhantoms<TSstIndex>::Replay(THull<TSstIndex> &hull, const TActorContext &ctx) {
         TEvDetectedPhantomBlob *msg = OrigEv->Get();
-        hull.CollectPhantoms(ctx, msg->Phantoms, Seg);
+        hull.CollectPhantoms(ctx, msg->Phantoms, this->Seg);
         TActivationContext::Send(IEventHandle::Create(TEvBlobStorage::EvDetectedPhantomBlobCommitted, 0, OrigEv->Sender, {},
             nullptr, OrigEv->Cookie));
     }
@@ -319,22 +339,24 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecDelLogoBlobDataSyncLog -- incapsulates TEvDelLogoBlobDataSyncLog replay action
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    TLoggedRecDelLogoBlobDataSyncLog::TLoggedRecDelLogoBlobDataSyncLog(
+    template <class TSstIndex>
+    TLoggedRecDelLogoBlobDataSyncLog<TSstIndex>::TLoggedRecDelLogoBlobDataSyncLog(
             TLsnSeg seg,
             bool confirmSyncLogAlso,
             const THullDbInsert &insert,
             std::unique_ptr<TEvDelLogoBlobDataSyncLogResult> result,
             const TActorId &recipient,
             ui64 recipientCookie)
-        : ILoggedRec(seg, confirmSyncLogAlso)
+        : ILoggedRec<TSstIndex>(seg, confirmSyncLogAlso)
         , Insert(insert)
         , Result(std::move(result))
         , Recipient(recipient)
         , RecipientCookie(recipientCookie)
     {}
 
-    void TLoggedRecDelLogoBlobDataSyncLog::Replay(THull &hull, const TActorContext &ctx) {
-        hull.AddLogoBlob(ctx, Insert.Id, Insert.Ingress, Seg);
+    template <class TSstIndex>
+    void TLoggedRecDelLogoBlobDataSyncLog<TSstIndex>::Replay(THull<TSstIndex> &hull, const TActorContext &ctx) {
+        hull.AddLogoBlob(ctx, Insert.Id, Insert.Ingress, this->Seg);
         const auto& vCtx = hull.GetHullCtx()->VCtx;
         SendVDiskResponse(ctx, Recipient, Result.release(), RecipientCookie, vCtx, {});
     }
@@ -342,16 +364,18 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecAddBulkSst -- incapsulates TEvAddBulkSst replay action
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    TLoggedRecAddBulkSst::TLoggedRecAddBulkSst(
+    template <class TSstIndex>
+    TLoggedRecAddBulkSst<TSstIndex>::TLoggedRecAddBulkSst(
             TLsnSeg seg,
             bool confirmSyncLogAlso,
-            TEvAddBulkSst::TPtr ev)
-        : ILoggedRec(seg, confirmSyncLogAlso)
+            typename TEvAddBulkSst<TSstIndex>::TPtr ev)
+        : ILoggedRec<TSstIndex>(seg, confirmSyncLogAlso)
         , OrigEv(ev)
     {}
 
-    void TLoggedRecAddBulkSst::Replay(THull &hull, const TActorContext &ctx) {
-        hull.AddBulkSst(ctx, OrigEv->Get()->Essence, Seg);
+    template <class TSstIndex>
+    void TLoggedRecAddBulkSst<TSstIndex>::Replay(THull<TSstIndex> &hull, const TActorContext &ctx) {
+        hull.AddBulkSst(ctx, OrigEv->Get()->Essence, this->Seg);
         const auto& vCtx = hull.GetHullCtx()->VCtx;
         SendVDiskResponse(ctx, OrigEv->Sender, NActors::NewEvent<TEvAddBulkSstResult>(), OrigEv->Cookie, vCtx, {});
     }
@@ -359,7 +383,8 @@ namespace NKikimr {
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
     // TLoggedRecsVault -- cookie manager for LoggedRecs that are in flight
     ///////////////////////////////////////////////////////////////////////////////////////////////////////
-    class TLoggedRecsVault::TImpl {
+    template <class TSstIndex>
+    class TLoggedRecsVault<TSstIndex>::TImpl {
     public:
         TImpl()
             : Queue(64)
@@ -373,14 +398,14 @@ namespace NKikimr {
             }
         }
 
-        intptr_t Put(ILoggedRec *rec) {
+        intptr_t Put(ILoggedRec<TSstIndex> *rec) {
             Y_DEBUG_ABORT_UNLESS(rec);
             intptr_t id = ++Counter;
             Queue.Push(TItem(id, rec));
             return id;
         }
 
-        ILoggedRec *Extract(intptr_t id) {
+        ILoggedRec<TSstIndex> *Extract(intptr_t id) {
             Y_ABORT_UNLESS((id == Extracted + 1) && !Queue.Empty(), "id# %" PRIu64 " Extracted# %" PRIu64, id, Extracted);
             Extracted = id;
 
@@ -395,29 +420,50 @@ namespace NKikimr {
         }
 
     private:
-        using TItem = std::pair<intptr_t, ILoggedRec*>;
+        using TItem = std::pair<intptr_t, ILoggedRec<TSstIndex>*>;
         using TQueue = TAllocFreeQueue<TItem>;
         TQueue Queue;
         intptr_t Counter = 0;
         intptr_t Extracted = 0;
     };
 
-    TLoggedRecsVault::TLoggedRecsVault()
+    template <class TSstIndex>
+    TLoggedRecsVault<TSstIndex>::TLoggedRecsVault()
         : Impl(new TImpl)
     {}
 
-    TLoggedRecsVault::~TLoggedRecsVault() = default;
+    template <class TSstIndex>
+    TLoggedRecsVault<TSstIndex>::~TLoggedRecsVault() = default;
 
-    intptr_t TLoggedRecsVault::Put(ILoggedRec *rec) {
+    template <class TSstIndex>
+    intptr_t TLoggedRecsVault<TSstIndex>::Put(ILoggedRec<TSstIndex> *rec) {
         return Impl->Put(rec);
     }
 
-    ILoggedRec *TLoggedRecsVault::Extract(intptr_t id) {
+    template <class TSstIndex>
+    ILoggedRec<TSstIndex> *TLoggedRecsVault<TSstIndex>::Extract(intptr_t id) {
         return Impl->Extract(id);
     }
 
-    std::optional<ui64> TLoggedRecsVault::GetLastLsnInFlight() const {
+    template <class TSstIndex>
+    std::optional<ui64> TLoggedRecsVault<TSstIndex>::GetLastLsnInFlight() const {
         return Impl->GetLastLsnInFlight();
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template class ILoggedRec<TSstIndex>; \
+    template class TLoggedRecVPut<TSstIndex>; \
+    template class TLoggedRecVMultiPutItem<TSstIndex>; \
+    template class TLoggedRecVPutHuge<TSstIndex>; \
+    template class TLoggedRecVBlock<TSstIndex>; \
+    template class TLoggedRecVCollectGarbage<TSstIndex>; \
+    template class TLoggedRecLocalSyncData<TSstIndex>; \
+    template class TLoggedRecAnubisOsirisPut<TSstIndex>; \
+    template class TLoggedRecPhantoms<TSstIndex>; \
+    template class TLoggedRecDelLogoBlobDataSyncLog<TSstIndex>; \
+    template class TLoggedRecAddBulkSst<TSstIndex>; \
+    template class TLoggedRecsVault<TSstIndex>;
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

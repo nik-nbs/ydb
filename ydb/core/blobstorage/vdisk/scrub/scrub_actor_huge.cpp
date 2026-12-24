@@ -7,8 +7,9 @@
 
 namespace NKikimr {
 
-    void TScrubCoroImpl::ScrubHugeBlobs() {
-        TLevelIndexSnapshot::TBackwardIterator iter(Snap->HullCtx, &Snap->LogoBlobsSnap);
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::ScrubHugeBlobs() {
+        typename TLevelIndexSnapshot::TBackwardIterator iter(Snap->HullCtx, &Snap->LogoBlobsSnap);
 
         if (State->HasBlobId()) {
             const TLogoBlobID& id = LogoBlobIDFromLogoBlobID(State->GetBlobId());
@@ -63,5 +64,10 @@ namespace NKikimr {
             State->ClearBlobId();
         }
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template void TScrubCoroImpl<TSstIndex>::ScrubHugeBlobs();
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

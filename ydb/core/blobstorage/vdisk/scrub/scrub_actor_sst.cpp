@@ -5,7 +5,8 @@
 
 namespace NKikimr {
 
-    void TScrubCoroImpl::ScrubSst(TLevelSegmentPtr sst) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::ScrubSst(TLevelSegmentPtr sst) {
         SstId = sst->AssignedSstId;
         YDB_LOG_INFO_CTX(GetActorContext(), VDISKP(LogPrefix, "starting to scrub SST"),
             {"marker", "VDS03"},
@@ -17,10 +18,11 @@ namespace NKikimr {
         ++MonGroup.SstProcessed();
     }
 
-    std::vector<TScrubCoroImpl::TBlobOnDisk> TScrubCoroImpl::MakeBlobList(TLevelSegmentPtr sst) {
-        std::vector<TScrubCoroImpl::TBlobOnDisk> res;
+    template <class TSstIndex>
+    std::vector<typename TScrubCoroImpl<TSstIndex>::TBlobOnDisk> TScrubCoroImpl<TSstIndex>::MakeBlobList(TLevelSegmentPtr sst) {
+        std::vector<TBlobOnDisk> res;
         TSstBlobMerger merger(*Snap, GetBarriersEssence());
-        TLevelSegment::TMemIterator iter(sst.Get());
+        typename TLevelSegment::TMemIterator iter(sst.Get());
         for (iter.SeekToFirst(); iter.Valid();) {
             const auto id = iter.GetCurKey().LogoBlobID();
             iter.PutToMergerAndAdvance(&merger);
@@ -34,14 +36,15 @@ namespace NKikimr {
         return res;
     }
 
-    void TScrubCoroImpl::ReadOutAndResilverIndex(TLevelSegmentPtr sst) {
-        TTrackableVector<TLevelSegment::TRec> linearIndex(TMemoryConsumer(VCtx->SstIndex));
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::ReadOutAndResilverIndex(TLevelSegmentPtr sst) {
+        TTrackableVector<typename TLevelSegment::TRec> linearIndex(TMemoryConsumer(VCtx->SstIndex));
         sst->SaveLinearIndex(&linearIndex);
 
         TDiskPart prevPart;
         bool first = true;
         ui32 remainOutboundSize = sst->LoadedOutbound.size() * sizeof(TDiskPart);
-        ui32 remainIndexSize = linearIndex.size() * sizeof(TLevelSegment::TRec);
+        ui32 remainIndexSize = linearIndex.size() * sizeof(typename TLevelSegment::TRec);
         for (TDiskPart part : sst->IndexParts) {
             TString regen = TString::Uninitialized(part.Size);
             ui32 destLen = regen.size();
@@ -136,7 +139,8 @@ namespace NKikimr {
         Y_VERIFY_S(!remainOutboundSize && !remainIndexSize, LogPrefix);
     }
 
-    void TScrubCoroImpl::ReadOutSelectedBlobs(std::vector<TBlobOnDisk>&& blobsOnDisk) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::ReadOutSelectedBlobs(std::vector<TBlobOnDisk>&& blobsOnDisk) {
         YDB_LOG_INFO_CTX(GetActorContext(), VDISKP(LogPrefix, "reading out SST"),
             {"marker", "VDS14"},
             {"sstId", SstId},
@@ -224,7 +228,7 @@ namespace NKikimr {
         }
 
         // find unreadable blobs which can't be read from other places
-        TLevelIndexSnapshot::TForwardIterator iter(Snap->HullCtx, &Snap->LogoBlobsSnap);
+        typename TLevelIndexSnapshot::TForwardIterator iter(Snap->HullCtx, &Snap->LogoBlobsSnap);
         TBlobLocationExtractorMerger merger(Info->Type);
         for (const TBlobToCheck& blob : blobsToCheck) {
             if (iter.PutExactToMerger(blob.Id, &merger)) {
@@ -257,5 +261,13 @@ namespace NKikimr {
             }
         }
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template void TScrubCoroImpl<TSstIndex>::ScrubSst(TLevelSegmentPtr sst); \
+    template std::vector<typename TScrubCoroImpl<TSstIndex>::TBlobOnDisk> TScrubCoroImpl<TSstIndex>::MakeBlobList(TLevelSegmentPtr sst); \
+    template void TScrubCoroImpl<TSstIndex>::ReadOutAndResilverIndex(TLevelSegmentPtr sst); \
+    template void TScrubCoroImpl<TSstIndex>::ReadOutSelectedBlobs(std::vector<TBlobOnDisk>&& blobsOnDisk);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

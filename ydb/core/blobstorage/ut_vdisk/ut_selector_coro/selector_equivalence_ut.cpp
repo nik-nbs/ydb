@@ -60,24 +60,24 @@ public:
     }
 };
 
-template<class TKey, class TMemRec>
+template<class TKey, class TMemRec, class TSstIndex = TTestSstIndex<TKey, TMemRec>>
 struct TSelectionResult {
     EAction Action = ActNothing;
-    std::unique_ptr<TTask<TKey, TMemRec>> Task;
+    std::unique_ptr<TTask<TKey, TMemRec, TSstIndex>> Task;
     std::vector<TSstRatioPtr> Ratios;
     ui32 Resumes = 0;
 };
 
-template<class TKey, class TMemRec>
-class TResultReceiver : public TActor<TResultReceiver<TKey, TMemRec>> {
-    using TThis = TResultReceiver<TKey, TMemRec>;
-    using TResult = TSelectionResult<TKey, TMemRec>;
+template<class TKey, class TMemRec, class TSstIndex = TTestSstIndex<TKey, TMemRec>>
+class TResultReceiver : public TActor<TResultReceiver<TKey, TMemRec, TSstIndex>> {
+    using TThis = TResultReceiver<TKey, TMemRec, TSstIndex>;
+    using TResult = TSelectionResult<TKey, TMemRec, TSstIndex>;
     std::promise<TResult> Promise;
 
     STFUNC(Receive) {
         TResult result;
-        if (ev->GetTypeRewrite() == TSelected<TKey, TMemRec>::EventType) {
-            auto* selected = ev->Get<TSelected<TKey, TMemRec>>();
+        if (ev->GetTypeRewrite() == TSelected<TKey, TMemRec, TSstIndex>::EventType) {
+            auto* selected = ev->Get<TSelected<TKey, TMemRec, TSstIndex>>();
             result.Action = selected->Action;
             result.Task = std::move(selected->CompactionTask);
         } else {
@@ -95,17 +95,17 @@ public:
     {}
 };
 
-template<class TKey, class TMemRec>
-TSelectionResult<TKey, TMemRec> RunSelector(TEnvironment& env, TInput<TKey, TMemRec>& input, bool useCoroutine,
+template<class TKey, class TMemRec, class TSstIndex>
+TSelectionResult<TKey, TMemRec, TSstIndex> RunSelector(TEnvironment& env, TInput<TKey, TMemRec, TSstIndex>& input, bool useCoroutine,
         std::function<void()> whileSuspended = {}) {
-    std::promise<TSelectionResult<TKey, TMemRec>> promise;
+    std::promise<TSelectionResult<TKey, TMemRec, TSstIndex>> promise;
     auto future = promise.get_future();
     std::atomic<ui32> resumes = 0;
     std::promise<TAutoPtr<IEventHandle>> suspended;
     auto suspension = suspended.get_future();
-    const auto recipient = env.System->Register(new TResultReceiver<TKey, TMemRec>(std::move(promise)));
-    auto* selector = CreateSelectorActor(useCoroutine, *input.Ds, *input.Index, input.Params, recipient,
-        std::make_unique<TTask<TKey, TMemRec>>(), input.AllowGarbageCollection);
+    const auto recipient = env.System->Register(new TResultReceiver<TKey, TMemRec, TSstIndex>(std::move(promise)));
+    auto* selector = CreateSelectorActor(useCoroutine, input.Ds->HullCtx, input.Ds->Barriers, *input.Index, input.Params, recipient,
+        std::make_unique<TTask<TKey, TMemRec, TSstIndex>>(), input.AllowGarbageCollection);
     env.System->Register(new TResumeCounter(selector, resumes, whileSuspended ? &suspended : nullptr), TMailboxType::HTSwap, 0);
     if (whileSuspended) {
         if (suspension.wait_for(std::chrono::seconds(60)) != std::future_status::ready) {
@@ -135,10 +135,10 @@ TSelectionResult<TKey, TMemRec> RunSelector(TEnvironment& env, TInput<TKey, TMem
     return result;
 }
 
-template<class TKey, class TMemRec>
-auto SstIds(const TLeveledSsts<TKey, TMemRec>& ssts) {
+template<class TKey, class TMemRec, class TSstIndex>
+auto SstIds(const TLeveledSsts<TKey, TMemRec, TSstIndex>& ssts) {
     std::vector<std::pair<ui32, ui64>> result;
-    typename TLeveledSsts<TKey, TMemRec>::TIterator it(&ssts);
+    typename TLeveledSsts<TKey, TMemRec, TSstIndex>::TIterator it(&ssts);
     for (it.SeekToFirst(); it.Valid(); it.Next()) {
         const auto item = it.Get();
         result.emplace_back(item.Level, item.SstPtr->AssignedSstId);
@@ -164,8 +164,8 @@ void AssertBaseEqual(const TBase& lhs, const TBase& rhs) {
     AssertDiskPartsEqual(lhs.HugeBlobsAllocatedStripe, rhs.HugeBlobsAllocatedStripe);
 }
 
-template<class TKey, class TMemRec>
-void AssertTasksEqual(const TTask<TKey, TMemRec>& lhs, const TTask<TKey, TMemRec>& rhs) {
+template<class TKey, class TMemRec, class TSstIndex>
+void AssertTasksEqual(const TTask<TKey, TMemRec, TSstIndex>& lhs, const TTask<TKey, TMemRec, TSstIndex>& rhs) {
     UNIT_ASSERT_VALUES_EQUAL(ui32(lhs.Action), ui32(rhs.Action));
     UNIT_ASSERT_VALUES_EQUAL(ui32(lhs.SelectStrategy), ui32(rhs.SelectStrategy));
     UNIT_ASSERT_VALUES_EQUAL(lhs.IsFullCompaction, rhs.IsFullCompaction);
@@ -205,16 +205,17 @@ void AssertTasksEqual(const TTask<TKey, TMemRec>& lhs, const TTask<TKey, TMemRec
     }
 }
 
-template<class TKey = TKeyLogoBlob, class TMemRec = TMemRecLogoBlob, class TSetup>
-TSelectionResult<TKey, TMemRec> CheckEquivalent(TSetup setup, EAction action,
+template<class TKey = TKeyLogoBlob, class TMemRec = TMemRecLogoBlob, class TSetup,
+    class TSstIndex = TTestSstIndex<TKey, TMemRec>>
+TSelectionResult<TKey, TMemRec, TSstIndex> CheckEquivalent(TSetup setup, EAction action,
         ESelectStrategy strategy,
-        std::function<void(TInput<TKey, TMemRec>&)> whileSuspended = {},
+        std::type_identity_t<std::function<void(TInput<TKey, TMemRec, TSstIndex>&)>> whileSuspended = {},
         THolder<ISchedulerThread> scheduler = {},
         TDuration timePerMailbox = TDuration::MilliSeconds(1)) {
     TEnvironment env(1, timePerMailbox, std::move(scheduler));
     // Separate SSTs are essential: selection updates the shared StorageRatio cache.
-    TInput<TKey, TMemRec> syncInput(env.System.get());
-    TInput<TKey, TMemRec> coroInput(env.System.get());
+    TInput<TKey, TMemRec, TSstIndex> syncInput(env.System.get());
+    TInput<TKey, TMemRec, TSstIndex> coroInput(env.System.get());
     setup(syncInput);
     setup(coroInput);
     auto sync = RunSelector(env, syncInput, false);
@@ -265,8 +266,8 @@ void CheckSuspendedCleanup(bool poison) {
     auto result = promise.get_future();
     const auto recipient = env.System->Register(
         new TResultReceiver<TKeyLogoBlob, TMemRecLogoBlob>(std::move(promise)));
-    auto* selector = CreateSelectorActor(true, *input.Ds, *input.Index, input.Params, recipient,
-        std::make_unique<TTask<TKeyLogoBlob, TMemRecLogoBlob>>(), input.AllowGarbageCollection);
+    auto* selector = CreateSelectorActor(true, input.Ds->HullCtx, input.Ds->Barriers, *input.Index, input.Params, recipient,
+        std::make_unique<TTask<TKeyLogoBlob, TMemRecLogoBlob, TVDiskSstIndex>>(), input.AllowGarbageCollection);
     const auto id = env.System->Register(new TResumeCounter(selector, resumes, &suspended, &destroyed),
         TMailboxType::HTSwap, 0);
     UNIT_ASSERT_C(suspension.wait_for(std::chrono::seconds(60)) == std::future_status::ready,
@@ -450,7 +451,7 @@ Y_UNIT_TEST_SUITE(SelectorEquivalence) {
     }
 
     Y_UNIT_TEST(SnapshotChangesWhileSuspended) {
-        TIntrusivePtr<TLevelSlice<TKeyLogoBlob, TMemRecLogoBlob>> oldSlice;
+        TIntrusivePtr<TLevelSlice<TKeyLogoBlob, TMemRecLogoBlob, TVDiskSstIndex>> oldSlice;
         auto result = CheckEquivalent<TKeyLogoBlob, TMemRecLogoBlob>([](auto& input) {
             auto sst = input.AddSst(LastLevel, 1, 500'000, 10);
             sst->StorageRatio.Get()->Time = TInstant::Zero();
@@ -468,7 +469,7 @@ Y_UNIT_TEST_SUITE(SelectorEquivalence) {
             input.Index->FreshCompactionFinished();
             input.Ds->Barriers->PutToFresh(4, TKeyBarrier(1, 0, 2, 1, true),
                 TMemRecBarrier(1, 500'000, TBarrierIngress::CreateFromRaw(Max<ui32>())));
-            input.Index->CurSlice = MakeIntrusive<TLevelSlice<TKeyLogoBlob, TMemRecLogoBlob>>(
+            input.Index->CurSlice = MakeIntrusive<TLevelSlice<TKeyLogoBlob, TMemRecLogoBlob, TVDiskSstIndex>>(
                 input.Ctx.GetLevelIndexSettings(), oldSlice->Ctx);
             for (ui32 i = 0; i < LastLevel; ++i) {
                 input.Index->CurSlice->SortedLevels.emplace_back(TKeyLogoBlob::First());

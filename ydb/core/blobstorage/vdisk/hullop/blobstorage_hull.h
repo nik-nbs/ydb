@@ -44,7 +44,32 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // HULL
     ////////////////////////////////////////////////////////////////////////////
-    class THull : public THullDbRecovery {
+    template <class TSstIndex>
+    class THull : public THullDbRecovery<TSstIndex> {
+        using TBase = THullDbRecovery<TSstIndex>;
+
+    protected:
+        using TBase::HullDs;
+        using TBase::Filter;
+        using TBase::BlocksCache;
+        using TBase::BarrierCache;
+        using TBase::CheckGC;
+
+    public:
+        using TBase::ReplayAddLogoBlobCmd;
+        using TBase::ReplayAddHugeLogoBlobCmd;
+        using TBase::ReplayAddBulkSst;
+        using TBase::ReplayAddBlockCmd;
+        using TBase::ReplayAddBarrierCmd;
+        using TBase::ReplayAddGCCmd;
+        using TBase::ReplayAddGCCmd_BarrierSubcommand;
+        using TBase::ReplayAddGCCmd_LogoBlobsSubcommand;
+        using TBase::ReplaySyncDataCmd_LogoBlobsBatch;
+        using TBase::ReplaySyncDataCmd_BlocksBatch;
+        using TBase::ReplaySyncDataCmd_BarriersBatch;
+        using TBase::GetHullDs;
+        using TBase::GetHullCtx;
+
     private:
         struct TFields;
         std::unique_ptr<TFields> Fields;
@@ -84,7 +109,7 @@ namespace NKikimr {
             ui32 minHugeBlobInBytes,
             const TActorId skeletonId,
             bool runHandoff,
-            THullDbRecovery &&uncond,
+            THullDbRecovery<TSstIndex> &&uncond,
             TActorSystem *as,
             bool barrierValidation,
             TActorId hugeKeeperId);
@@ -148,7 +173,7 @@ namespace NKikimr {
         ////////////////////////////////////////////////////////////////////////
         void AddBulkSst(
                 const TActorContext &ctx,
-                const TAddBulkSstEssence &essence,
+                const TAddBulkSstEssence<TSstIndex> &essence,
                 const TLsnSeg &seg);
 
         ///////////////// COMPLETE TABLE DELETION ///////////////////////////////
@@ -260,9 +285,9 @@ namespace NKikimr {
         void StatusRequest(const TActorContext &ctx, TEvLocalStatusResult *result);
 
         ///////////////// GET SNAPSHOT //////////////////////////////////////////////
-        THullDsSnap GetSnapshot() const;
-        THullDsSnap GetIndexSnapshot() const;
-        THullQuerySnap GetQuerySnapshot() const;
+        THullDsSnap<TSstIndex> GetSnapshot() const;
+        THullDsSnap<TSstIndex> GetIndexSnapshot() const;
+        THullQuerySnap<TSstIndex> GetQuerySnapshot() const;
 
         bool HasBlockRecordFor(ui64 tabletId) const {
             return BlocksCache.HasRecord(tabletId);

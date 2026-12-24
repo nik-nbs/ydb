@@ -10,11 +10,12 @@ namespace NKikimr {
     // Report huge blobs usage statistics based on database traversal
     ////////////////////////////////////////////////////////////////////////////
     class THugeBlobCtx;
+    template <class TSstIndex>
     IActor *CreateHugeStatActor(
             TIntrusivePtr<THullCtx> hullCtx,
             const std::shared_ptr<THugeBlobCtx> &hugeBlobCtx,
             const TActorId &parentId,
-            TLogoBlobsSnapshot &&logoBlobsSnap,
+            TLogoBlobsSnapshot<TSstIndex> &&logoBlobsSnap,
             TEvBlobStorage::TEvVDbStat::TPtr &ev,
             std::unique_ptr<TEvBlobStorage::TEvVDbStatResult> result);
 

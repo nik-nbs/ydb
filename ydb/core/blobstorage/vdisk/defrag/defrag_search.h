@@ -57,18 +57,18 @@ namespace NKikimr {
         {}
     };
 
-    template<typename TDerived>
+    template<typename TDerived, typename TSstIndex>
     class TDefragScanner {
     protected:
-        using TLevelSegment = NKikimr::TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>;
+        using TLevelSegment = NKikimr::TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
         std::vector<TDiskPart> StripeSstExtents;
 
     private:
-        THullDsSnap FullSnap;
+        THullDsSnap<TSstIndex> FullSnap;
         const TBlobStorageGroupType GType;
         const TIntrusivePtr<TBarriersSnapshot::TBarriersEssence> Barriers;
         const bool AllowKeepFlags;
-        TLogoBlobsSnapshot::TForwardIterator Iter;
+        typename TLogoBlobsSnapshot<TSstIndex>::TForwardIterator Iter;
 
         TKeyLogoBlob Key;
         std::optional<TMemRecLogoBlob> MemRec;
@@ -87,7 +87,7 @@ namespace NKikimr {
         }
 
     public:
-        TDefragScanner(THullDsSnap&& fullSnap, std::optional<TKeyLogoBlob> seek = std::nullopt,
+        TDefragScanner(THullDsSnap<TSstIndex>&& fullSnap, std::optional<TKeyLogoBlob> seek = std::nullopt,
                 bool collectStripeSsts = false)
             : FullSnap(std::move(fullSnap))
             , GType(FullSnap.HullCtx->VCtx->Top->GType)
@@ -451,17 +451,20 @@ namespace NKikimr {
         }
     };
 
+    template <class TSstIndex>
     class TDefragQuantumFindChunks
         : public TDefragQuantumChunkFinder
-        , public TDefragScanner<TDefragQuantumFindChunks>
+        , public TDefragScanner<TDefragQuantumFindChunks<TSstIndex>, TSstIndex>
     {
+        using TScanner = TDefragScanner<TDefragQuantumFindChunks<TSstIndex>, TSstIndex>;
+
     public:
-        TDefragQuantumFindChunks(THullDsSnap&& snap, const std::shared_ptr<THugeBlobCtx>& hugeBlobCtx,
+        TDefragQuantumFindChunks(THullDsSnap<TSstIndex>&& snap, const std::shared_ptr<THugeBlobCtx>& hugeBlobCtx,
                 THashSet<TChunkIdx> stripeChunks)
             : TDefragQuantumChunkFinder(hugeBlobCtx, std::move(stripeChunks))
-            , TDefragScanner(std::move(snap), std::nullopt, true)
+            , TScanner(std::move(snap), std::nullopt, true)
         {
-            for (const TDiskPart& p : StripeSstExtents) {
+            for (const TDiskPart& p : this->StripeSstExtents) {
                 TDefragQuantumChunkFinder::Add(p, TLogoBlobID(), true, nullptr);
             }
         }
@@ -479,20 +482,23 @@ namespace NKikimr {
         THashSet<ui64> TablesToCompact;
         bool NeedsFreshCompaction = false;
 
+        template <class TSstIndex>
         class TScanQuantum
-            : public TDefragScanner<TScanQuantum>
+            : public TDefragScanner<TScanQuantum<TSstIndex>, TSstIndex>
         {
+            using TScanner = TDefragScanner<TScanQuantum<TSstIndex>, TSstIndex>;
+
             TDefragQuantumFindRecords& Parent;
 
         public:
-            TScanQuantum(THullDsSnap&& fullSnap, std::optional<TKeyLogoBlob> seek, TDefragQuantumFindRecords& parent)
-                : TDefragScanner(std::move(fullSnap), seek)
+            TScanQuantum(THullDsSnap<TSstIndex>&& fullSnap, std::optional<TKeyLogoBlob> seek, TDefragQuantumFindRecords& parent)
+                : TScanner(std::move(fullSnap), seek)
                 , Parent(parent)
             {}
 
-            using TDefragScanner::Scan;
+            using TScanner::Scan;
 
-            void Add(TDiskPart part, const TLogoBlobID& id, bool useful, const TLevelSegment *sst) {
+            void Add(TDiskPart part, const TLogoBlobID& id, bool useful, const typename TScanner::TLevelSegment *sst) {
                 if (Parent.Chunks.contains(part.ChunkIdx)) {
                     if (useful && Parent.LockedChunks.contains(part.ChunkIdx)) {
                         Parent.RecsToRewrite.emplace_back(id, part);
@@ -525,8 +531,9 @@ namespace NKikimr {
             }
         }
 
-        bool Scan(TDuration quota, THullDsSnap fullSnap) {
-            NextId = TScanQuantum(std::move(fullSnap), NextId, *this).Scan(quota);
+        template <class TSstIndex>
+        bool Scan(TDuration quota, THullDsSnap<TSstIndex> fullSnap) {
+            NextId = TScanQuantum<TSstIndex>(std::move(fullSnap), NextId, *this).Scan(quota);
             return NextId.has_value();
         }
 
@@ -548,10 +555,13 @@ namespace NKikimr {
 
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+    template <class TSstIndex>
     class TDefragCalcStat
-        : public TDefragScanner<TDefragCalcStat>
+        : public TDefragScanner<TDefragCalcStat<TSstIndex>, TSstIndex>
         , public TDefragQuantumChunkFinder
     {
+        using TScanner = TDefragScanner<TDefragCalcStat<TSstIndex>, TSstIndex>;
+
         struct TPerSlotSizeInfo {
             ui32 UsefulSlots = 0;
             const ui32 NumberOfSlotsInChunk;
@@ -567,18 +577,18 @@ namespace NKikimr {
         ui64 StripeUsefulBytes = 0;
 
     public:
-        TDefragCalcStat(THullDsSnap&& fullSnap, const std::shared_ptr<THugeBlobCtx>& hugeBlobCtx,
+        TDefragCalcStat(THullDsSnap<TSstIndex>&& fullSnap, const std::shared_ptr<THugeBlobCtx>& hugeBlobCtx,
                 THashSet<TChunkIdx> stripeChunks)
-            : TDefragScanner(std::move(fullSnap), std::nullopt, true)
+            : TScanner(std::move(fullSnap), std::nullopt, true)
             , TDefragQuantumChunkFinder(hugeBlobCtx, std::move(stripeChunks))
             , HugeBlobCtx(hugeBlobCtx)
         {
-            for (const TDiskPart& p : StripeSstExtents) {
+            for (const TDiskPart& p : this->StripeSstExtents) {
                 Add(p, TLogoBlobID(), true, nullptr);
             }
         }
 
-        void Add(TDiskPart part, const TLogoBlobID& id, bool useful, const TLevelSegment *sst) {
+        void Add(TDiskPart part, const TLogoBlobID& id, bool useful, const typename TScanner::TLevelSegment *sst) {
             Chunks.insert(part.ChunkIdx);
             if (useful) {
                 if (TDefragQuantumChunkFinder::IsStripeChunk(part.ChunkIdx)) {

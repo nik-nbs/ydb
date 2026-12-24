@@ -9,19 +9,19 @@ namespace NKikimr {
         ////////////////////////////////////////////////////////////////////////////
         // NHullComp::TStrategyFreeSpace
         ////////////////////////////////////////////////////////////////////////////
-        template <class TKey, class TMemRec>
+        template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
         class TStrategyFreeSpace {
         public:
-            using TTask = ::NKikimr::NHullComp::TTask<TKey, TMemRec>;
-            using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec>;
+            using TTask = ::NKikimr::NHullComp::TTask<TKey, TMemRec, TSstIndex>;
+            using TLevelSegment = ::NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>;
             using TLevelSegmentPtr = TIntrusivePtr<TLevelSegment>;
-            using TLevelIndex = ::NKikimr::TLevelIndex<TKey, TMemRec>;
-            using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>;
-            using TLevelSliceSnapshot = ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec>;
+            using TLevelIndex = ::NKikimr::TLevelIndex<TKey, TMemRec, TSstIndex>;
+            using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>;
+            using TLevelSliceSnapshot = ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec, TSstIndex>;
             using TSstIterator = typename TLevelSliceSnapshot::TSstIterator;
             using TSortedLevelsIter = typename TLevelSliceSnapshot::TSortedLevelsIter;
             using TLevelSstPtr = typename TLevelSegment::TLevelSstPtr;
-            using TUtils = ::NKikimr::NHullComp::TUtils<TKey, TMemRec>;
+            using TUtils = ::NKikimr::NHullComp::TUtils<TKey, TMemRec, TSstIndex>;
 
 
             TStrategyFreeSpace(

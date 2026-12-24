@@ -1,13 +1,19 @@
 #include "assimilation.h"
 
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
+
 namespace NKikimr {
 
-    class TAssimilationActor : public TActorBootstrapped<TAssimilationActor> {
+    template <class TSstIndex>
+    class TAssimilationActor : public TActorBootstrapped<TAssimilationActor<TSstIndex>> {
+        using TThis = TAssimilationActor;
+        using TBase = TActorBootstrapped<TThis>;
+
         enum {
             EvResume = EventSpaceBegin(TEvents::ES_PRIVATE),
         };
 
-        THullDsSnap Snap;
+        THullDsSnap<TSstIndex> Snap;
         std::unique_ptr<TEvBlobStorage::TEvVAssimilate::THandle> Ev;
         std::unique_ptr<TEvBlobStorage::TEvVAssimilateResult> Result;
         const TVDiskID VDiskId;
@@ -26,7 +32,7 @@ namespace NKikimr {
         static constexpr size_t MaxResultItems = 10'000;
 
     public:
-        TAssimilationActor(THullDsSnap&& snap, TEvBlobStorage::TEvVAssimilate::TPtr& ev, TVDiskID vdiskId)
+        TAssimilationActor(THullDsSnap<TSstIndex>&& snap, TEvBlobStorage::TEvVAssimilate::TPtr& ev, TVDiskID vdiskId)
             : Snap(std::move(snap))
             , Ev(ev.Release())
             , Result(std::make_unique<TEvBlobStorage::TEvVAssimilateResult>(NKikimrProto::OK, TString(), vdiskId))
@@ -51,7 +57,7 @@ namespace NKikimr {
 
         void Bootstrap(const TActorId& parentId) {
             ParentId = parentId;
-            Become(&TThis::StateFunc);
+            this->Become(&TThis::StateFunc);
             Quantum();
         }
 
@@ -75,11 +81,11 @@ namespace NKikimr {
             }
         }
 
-        template<typename TKey, typename TMemRec, bool IsForward>
+        template<typename TKey, typename TMemRec, bool IsForward, typename TDbIndex>
         class TIterWrapper {
-            using TLevelIndexSnapshot = NKikimr::TLevelIndexSnapshot<TKey, TMemRec>;
+            using TLevelIndexSnapshot = NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TDbIndex>;
 
-            using TIter = TIndexBaseIterator<TKey, TMemRec, IsForward>;
+            using TIter = TIndexBaseIterator<TKey, TMemRec, IsForward, TDbIndex>;
 
             TIter Iter;
             std::optional<TKey>& SkipUpTo;
@@ -122,9 +128,11 @@ namespace NKikimr {
             }
         };
 
-        template<bool IsForward> using TBlockIter = TIterWrapper<TKeyBlock, TMemRecBlock, IsForward>;
-        template<bool IsForward> using TBarrierIter = TIterWrapper<TKeyBarrier, TMemRecBarrier, IsForward>;
-        template<bool IsForward> using TBlobIter = TIterWrapper<TKeyLogoBlob, TMemRecLogoBlob, IsForward>;
+        template<bool IsForward> using TBlockIter = TIterWrapper<TKeyBlock, TMemRecBlock, IsForward,
+            TDefaultSstIndex<TKeyBlock, TMemRecBlock>>;
+        template<bool IsForward> using TBarrierIter = TIterWrapper<TKeyBarrier, TMemRecBarrier, IsForward,
+            TDefaultSstIndex<TKeyBarrier, TMemRecBarrier>>;
+        template<bool IsForward> using TBlobIter = TIterWrapper<TKeyLogoBlob, TMemRecLogoBlob, IsForward, TSstIndex>;
 
         template<bool IsForward>
         void Process(TBlockIter<IsForward>& iter) {
@@ -242,9 +250,9 @@ namespace NKikimr {
             iter.Next();
         }
 
-        template<typename TKey, typename TMemRec, bool IsForward>
-        bool Iterate(const TLevelIndexSnapshot<TKey, TMemRec> *snap, std::optional<TKey>& skipUpTo, THPTimer& timer) {
-            for (TIterWrapper<TKey, TMemRec, IsForward> iter(snap, Snap.HullCtx, skipUpTo); iter; ) {
+        template<typename TKey, typename TMemRec, bool IsForward, typename TDbIndex>
+        bool Iterate(const TLevelIndexSnapshot<TKey, TMemRec, TDbIndex> *snap, std::optional<TKey>& skipUpTo, THPTimer& timer) {
+            for (TIterWrapper<TKey, TMemRec, IsForward, TDbIndex> iter(snap, Snap.HullCtx, skipUpTo); iter; ) {
                 if (RecordSize >= MaxResultSize || RecordItems >= MaxResultItems) {
                     SendResultAndDie();
                     return false;
@@ -252,7 +260,7 @@ namespace NKikimr {
 
                 Process(iter);
                 if (iter.NeedConstraintCheck() && TDuration::Seconds(timer.Passed()) >= MaxQuantumTime) {
-                    TActivationContext::Send(IEventHandle::Create(EvResume, 0, SelfId(), {}, nullptr, 0));
+                    TActivationContext::Send(IEventHandle::Create(EvResume, 0, this->SelfId(), {}, nullptr, 0));
                     return false; // has to restart
                 }
             }
@@ -264,7 +272,7 @@ namespace NKikimr {
             const size_t actualLen = Result->Record.ByteSizeLong();
             Y_DEBUG_ABORT_UNLESS(actualLen == RecordSize, "actualLen# %zu != RecordSize# %zu", actualLen, RecordSize);
 #endif
-            Send(Ev->Sender, Result.release(), IEventHandle::MakeFlags(TInterconnectChannels::IC_BLOBSTORAGE_ASYNC_DATA, 0),
+            this->Send(Ev->Sender, Result.release(), IEventHandle::MakeFlags(TInterconnectChannels::IC_BLOBSTORAGE_ASYNC_DATA, 0),
                 Ev->Cookie);
             PassAway();
         }
@@ -279,8 +287,8 @@ namespace NKikimr {
         }
 
         void PassAway() override {
-            TActivationContext::Send(IEventHandle::Create(TEvents::TSystem::ActorDied, 0, ParentId, SelfId(), nullptr, 0));
-            TActorBootstrapped::PassAway();
+            TActivationContext::Send(IEventHandle::Create(TEvents::TSystem::ActorDied, 0, ParentId, this->SelfId(), nullptr, 0));
+            TBase::PassAway();
         }
 
         STRICT_STFUNC(StateFunc,
@@ -310,8 +318,16 @@ namespace NKikimr {
         }
     };
 
-    IActor *CreateAssimilationActor(THullDsSnap&& snap, TEvBlobStorage::TEvVAssimilate::TPtr& ev, TVDiskID vdiskId) {
-        return new TAssimilationActor(std::move(snap), ev, vdiskId);
+    template <class TSstIndex>
+    IActor *CreateAssimilationActor(THullDsSnap<TSstIndex>&& snap, TEvBlobStorage::TEvVAssimilate::TPtr& ev,
+            TVDiskID vdiskId) {
+        return new TAssimilationActor<TSstIndex>(std::move(snap), ev, vdiskId);
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor *CreateAssimilationActor<TSstIndex>(THullDsSnap<TSstIndex>&&, \
+        TEvBlobStorage::TEvVAssimilate::TPtr&, TVDiskID);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

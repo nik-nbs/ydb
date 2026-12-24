@@ -22,7 +22,6 @@ namespace NKikimr {
         const TActorId LoggerId;
         const TActorId LogCutterId;
         const TActorId SyncLogId;
-        const TIntrusivePtr<TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob>> LevelIndexLogoBlob;
         const TIntrusivePtr<TLevelIndex<TKeyBlock, TMemRecBlock>> LevelIndexBlock;
         const TIntrusivePtr<TLevelIndex<TKeyBarrier, TMemRecBarrier>> LevelIndexBarrier;
         const TIntrusivePtr<TVDiskConfig> Config;
@@ -37,7 +36,6 @@ namespace NKikimr {
                 const TActorId &loggerId,
                 const TActorId &logCutterId,
                 const TActorId &syncLogId,
-                TIntrusivePtr<TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob>> levelIndexLogoBlob,
                 TIntrusivePtr<TLevelIndex<TKeyBlock, TMemRecBlock>> levelIndexBlock,
                 TIntrusivePtr<TLevelIndex<TKeyBarrier, TMemRecBarrier>> levelIndexBarrier,
                 TIntrusivePtr<TVDiskConfig> config,
@@ -50,7 +48,6 @@ namespace NKikimr {
             , LoggerId(loggerId)
             , LogCutterId(logCutterId)
             , SyncLogId(syncLogId)
-            , LevelIndexLogoBlob(levelIndexLogoBlob)
             , LevelIndexBlock(levelIndexBlock)
             , LevelIndexBarrier(levelIndexBarrier)
             , Config(std::move(config))

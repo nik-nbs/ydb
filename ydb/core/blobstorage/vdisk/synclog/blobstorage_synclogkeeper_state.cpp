@@ -162,23 +162,20 @@ namespace NKikimr {
         }
 
         // put the whole level into SyncLog
-        void TSyncLogKeeperState::PutLevelSegment(const TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob> *seg) {
+        void TSyncLogKeeperState::PutLevelSegment(const TEvSyncLogPutSst& sst) {
             char buffer[MaxRecFullSize];
-            TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>::TMemIterator it(seg);
-            ui64 lsn = seg->Info.FirstLsn;
-            it.SeekToFirst();
-            while (it.Valid()) {
+            ui64 lsn = sst.FirstLsn;
+            for (const auto& rec : sst.Records) {
                 ui32 len = TSerializeRoutines::SetLogoBlob(SlCtx->VCtx->Top->GType,
                         buffer,
                         lsn,
-                        it.GetCurKey().LogoBlobID(),
-                        it.GetMemRec().GetIngress());
+                        rec.GetKey().LogoBlobID(),
+                        rec.GetMemRec().GetIngress());
                 Y_DEBUG_ABORT_UNLESS(len <= sizeof(buffer));
                 PutOne(reinterpret_cast<const TRecordHdr *>(buffer), len);
-                it.Next();
                 ++lsn;
             }
-            Y_VERIFY_S(lsn <= seg->Info.LastLsn + 1, SlCtx->VCtx->VDiskLogPrefix);
+            Y_VERIFY_S(lsn <= sst.LastLsn + 1, SlCtx->VCtx->VDiskLogPrefix);
         }
 
         void TSyncLogKeeperState::AdvanceRecoveryBase(ui64 lsn) {

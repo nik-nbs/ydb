@@ -82,15 +82,6 @@ namespace NKikimr {
         Update(key, memRec);
     }
 
-    void TLogoBlobIndexStatStreamAccumulator::UpdateLevelRecord(
-            const TMemRecLogoBlob& memRec,
-            const TDiskPart*,
-            const TKeyLogoBlob& key,
-            ui64,
-            const TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>*)
-    {
-        Update(key, memRec);
-    }
 
     void TLogoBlobIndexStatStreamAccumulator::FinishKey(const TKeyLogoBlob&) {
     }

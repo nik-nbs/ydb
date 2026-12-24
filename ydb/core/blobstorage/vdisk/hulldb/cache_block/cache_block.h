@@ -80,7 +80,7 @@ namespace NKikimr {
         void UpdatePersistent(ui64 tabletId, TBlockedGen gen);
         void UpdateInFlight(ui64 tabletId, TBlockedGen gen, ui64 lsn);
         void CommitInFlight(ui64 tabletId, TBlockedGen gen, ui64 lsn);
-        void Build(const THullDs *hullDs);
+        void Build(const THullCtxPtr &hullCtx, const TIntrusivePtr<TBlocksDs> &blocks);
 
     private:
         using TTabletId = ui64;

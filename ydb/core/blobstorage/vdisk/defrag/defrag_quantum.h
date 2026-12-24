@@ -43,6 +43,7 @@ namespace NKikimr {
 
     struct TChunksToDefrag;
 
+    template <class TSstIndex>
     IActor *CreateDefragQuantumActor(const std::shared_ptr<TDefragCtx>& dctx, const TVDiskID& selfVDiskId,
         std::optional<TChunksToDefrag> chunksToDefrag);
 

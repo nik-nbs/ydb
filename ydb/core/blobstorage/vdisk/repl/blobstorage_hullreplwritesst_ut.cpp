@@ -26,7 +26,6 @@ std::shared_ptr<TReplCtx> CreateReplCtx(TVector<TVDiskID>& vdisks, const TIntrus
         pdiskCtx,
         hugeBlobCtx,
         4097,
-        nullptr,
         info,
         TActorId(),
         vdiskCfg,
@@ -45,9 +44,11 @@ TIntrusivePtr<THullCtx> CreateHullCtx(const TBlobStorageGroupInfo& info, ui32 ch
         1u, 0.5, TDuration::Minutes(5), TDuration::Seconds(1), 8u, 8u);
 }
 
-TIntrusivePtr<THullDs> CreateHullDs(const TBlobStorageGroupInfo& info, ui32 chunkSize) {
-    auto hullDs = MakeIntrusive<THullDs>(CreateHullCtx(info, chunkSize, 256 * 1024));
-    hullDs->LogoBlobs = MakeIntrusive<TLogoBlobsDs>(TLevelIndexSettings(hullDs->HullCtx, 0, 0, 0, TDuration::Zero(),
+using TSstIndex = TSplitLogoBlobSstIndex;
+
+TIntrusivePtr<THullDs<TSstIndex>> CreateHullDs(const TBlobStorageGroupInfo& info, ui32 chunkSize) {
+    auto hullDs = MakeIntrusive<THullDs<TSstIndex>>(CreateHullCtx(info, chunkSize, 256 * 1024));
+    hullDs->LogoBlobs = MakeIntrusive<TLogoBlobsDs<TSstIndex>>(TLevelIndexSettings(hullDs->HullCtx, 0, 0, 0, TDuration::Zero(),
         0, false, false), std::make_shared<TRopeArena>(TRopeArenaBackend::Allocate));
     return hullDs;
 }
@@ -55,6 +56,7 @@ TIntrusivePtr<THullDs> CreateHullDs(const TBlobStorageGroupInfo& info, ui32 chun
 Y_UNIT_TEST_SUITE(HullReplWriteSst) {
     void TestBasic(TBlobStorageGroupType::EErasureSpecies erasure, ui32 chunkSize,
             TDuration duration = TDuration::Minutes(5)) {
+        using TReplSstStreamWriter = ::NKikimr::TReplSstStreamWriter<TSstIndex>;
         TVector<TVDiskID> vdisks;
         auto groupInfo = MakeIntrusive<TBlobStorageGroupInfo>(erasure);
         auto replCtx = CreateReplCtx(vdisks, groupInfo, chunkSize);

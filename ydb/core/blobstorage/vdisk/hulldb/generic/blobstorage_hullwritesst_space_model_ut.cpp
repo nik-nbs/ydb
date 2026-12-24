@@ -15,7 +15,7 @@ namespace NKikimr {
     // both the same records and requires the same answer every time.
     Y_UNIT_TEST_SUITE(TSstSpaceModelVsWriter) {
 
-        using TWriter = TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>::TWriter;
+        using TWriter = TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TSplitLogoBlobSstIndex>::TWriter;
         using TModel = TSstSpaceModel<TKeyLogoBlob, TMemRecLogoBlob>;
         using TMerger = TCompactRecordMerger<TKeyLogoBlob, TMemRecLogoBlob>;
 

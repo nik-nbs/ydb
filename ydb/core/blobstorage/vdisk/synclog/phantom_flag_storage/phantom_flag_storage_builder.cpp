@@ -4,7 +4,7 @@
 #include <ydb/library/actors/core/actor_bootstrapped.h>
 
 #include <ydb/core/blobstorage/pdisk/blobstorage_pdisk.h>
-#include <ydb/core/blobstorage/vdisk/skeleton/blobstorage_takedbsnap.h>
+#include "phantom_flag_thresholds_collector.h"
 #include <ydb/core/blobstorage/vdisk/synclog/blobstorage_synclog_context.h>
 #include <ydb/core/blobstorage/vdisk/synclog/blobstorage_synclog_private_events.h>
 
@@ -37,8 +37,8 @@ public:
         DiskIt = TDiskRecLogSnapshot::TIndexRecIterator(SyncLogSnapshot->DiskSnapPtr);
         DiskIt.Seek(LastLsn);
         if (BuildThresholds) {
-            Send(SlCtx->SkeletonId, NActors::NewEvent<TEvTakeHullSnapshot>(false));
-            Become(&TThis::StateWaitHullSnapshot);
+            Send(SlCtx->SkeletonId, NActors::NewEvent<TEvCollectPhantomFlagThresholds>());
+            Become(&TThis::StateWaitThresholds);
         } else {
             Become(&TThis::StateFunc);
             ReadNextChunk();
@@ -46,17 +46,8 @@ public:
     }
 
 private:
-    void Handle(TEvTakeHullSnapshotResult::TPtr ev) {
-        using TIndexForwardIterator = TLevelIndexSnapshot<TKeyLogoBlob, TMemRecLogoBlob>::TIndexForwardIterator;
-        TIndexForwardIterator it(ev->Get()->Snap.HullCtx, &ev->Get()->Snap.LogoBlobsSnap);
-        for (it.Seek(TLogoBlobID(0, 0, 0)); it.Valid(); it.Next()) {
-            if (it.GetMemRec().GetIngress().IsKeep(SlCtx->VCtx->Top->GType)) {
-                Thresholds.AddBlob(it.GetCurKey().LogoBlobID());
-            }
-        }
-        // to release snapshots
-        ev.Reset();
-
+    void Handle(TEvCollectPhantomFlagThresholdsResult::TPtr ev) {
+        Thresholds = std::move(ev->Get()->Thresholds);
         Become(&TThis::StateFunc);
         ReadNextChunk();
     }
@@ -139,8 +130,8 @@ private:
         PassAway();
     }
 
-    STRICT_STFUNC(StateWaitHullSnapshot,
-        hFunc(TEvTakeHullSnapshotResult, Handle)
+    STRICT_STFUNC(StateWaitThresholds,
+        hFunc(TEvCollectPhantomFlagThresholdsResult, Handle)
     )
 
     STRICT_STFUNC(StateFunc,
