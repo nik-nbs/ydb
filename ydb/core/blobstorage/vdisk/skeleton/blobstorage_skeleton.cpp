@@ -51,6 +51,7 @@
 #include <ydb/core/blobstorage/vdisk/repl/blobstorage_hullrepljob.h>
 #include <ydb/core/blobstorage/vdisk/syncer/blobstorage_syncer_localwriter.h>
 #include <ydb/core/blobstorage/vdisk/syncer/blobstorage_syncer.h>
+#include <ydb/core/blobstorage/vdisk/syncer/syncer_merger.h>
 #include <ydb/core/blobstorage/vdisk/anubis_osiris/blobstorage_anubisrunner.h>
 #include <ydb/core/blobstorage/vdisk/synclog/blobstorage_synclog.h>
 #include <ydb/core/blobstorage/vdisk/synclog/blobstorage_synclogrecovery.h>
@@ -2346,6 +2347,11 @@ namespace NKikimr {
             ctx.Send(ev->Sender, NActors::NewEvent<TEvTakeHullSnapshotResult>(std::move(fullSnap)));
         }
 
+        void Handle(NSyncer::TEvStartIndexMerger::TPtr &ev, const TActorContext &ctx) {
+            const TActorId aid = ctx.Register(NSyncer::CreateIndexMergerActor(ev->Sender, *ev->Get(), *Hull->GetHullDs()));
+            ActiveActors.Insert(aid, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
+        }
+
         ////////////////////////////////////////////////////////////////////////
         // SYNC FULL SECTOR
         ////////////////////////////////////////////////////////////////////////
@@ -2866,9 +2872,6 @@ namespace NKikimr {
                     Db->LoggerID,
                     Db->LogCutterID,
                     Db->SyncLogID,
-                    Hull->GetHullDs()->LogoBlobs,
-                    Hull->GetHullDs()->Blocks,
-                    Hull->GetHullDs()->Barriers,
                     Config,
                     StartupDataSyncBlockedUntilCutLsn);
                 // syncer performes sync recovery
@@ -3922,6 +3925,7 @@ namespace NKikimr {
             CFunc(TEvBlobStorage::EvKickEmergencyPutQueue, KickEmergencyPutQueue)
             CFunc(TEvBlobStorage::EvWakeupEmergencyPutQueue, WakeupEmergencyPutQueue)
             HFunc(TEvTakeHullSnapshot, Handle)
+            HFunc(NSyncer::TEvStartIndexMerger, Handle)
             HFunc(NMon::TEvHttpInfo, Handle)
             HFunc(TEvVDiskStatRequest, Handle)
             CFunc(TEvBlobStorage::EvTimeToUpdateStats, UpdateWhiteboard)
@@ -4014,6 +4018,7 @@ namespace NKikimr {
             HFunc(TEvBlobStorage::TEvVTakeSnapshot, Handle)
             HFunc(TEvBlobStorage::TEvVReleaseSnapshot, Handle)
             HFunc(TEvTakeHullSnapshot, Handle)
+            HFunc(NSyncer::TEvStartIndexMerger, Handle)
             HFunc(NMon::TEvHttpInfo, Handle)
             HFunc(TEvVDiskStatRequest, Handle)
             CFunc(TEvBlobStorage::EvTimeToUpdateStats, UpdateWhiteboard)

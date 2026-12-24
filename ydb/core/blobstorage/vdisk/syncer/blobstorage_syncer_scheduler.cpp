@@ -233,7 +233,8 @@ namespace NKikimr {
 
         bool FullSyncGatherMode = false;
         TPeerSyncStateMap GatheredDisksForFullSync;
-        std::unordered_map<TActorId, TPeerSyncStateMap> FullSyncsInProgress;
+        std::unordered_map<ui64, TPeerSyncStateMap> FullSyncsInProgress; // by MergeId
+        ui64 LastMergeId = 0;
 
         friend class TActorBootstrapped<TSyncerScheduler>;
 
@@ -412,10 +413,9 @@ namespace NKikimr {
         }
 
         void Handle(TEvSyncerFullSyncFinished::TPtr& ev, const TActorContext& ctx) {
-            ActiveActors.Erase(ev->Sender);
-
-            Y_VERIFY_S(FullSyncsInProgress.contains(ev->Sender), SyncerContext->VCtx->VDiskLogPrefix);
-            auto& oldSyncStates = FullSyncsInProgress[ev->Sender];
+            const ui64 mergeId = ev->Get()->MergeId;
+            Y_VERIFY_S(FullSyncsInProgress.contains(mergeId), SyncerContext->VCtx->VDiskLogPrefix);
+            auto& oldSyncStates = FullSyncsInProgress[mergeId];
 
             for (const auto& [vDiskId, peerSyncState] : ev->Get()->PeerSyncStates) {
                 auto it = oldSyncStates.find(vDiskId);
@@ -431,7 +431,7 @@ namespace NKikimr {
                     ApplyChanges(ctx, vDiskId, peerSyncState, false);
                 }
             }
-            FullSyncsInProgress.erase(ev->Sender);
+            FullSyncsInProgress.erase(mergeId);
         }
 
         void Handle(TEvSyncerFullSyncDiskCancelled::TPtr& ev, const TActorContext& ctx) {
@@ -471,10 +471,11 @@ namespace NKikimr {
                 YDB_LOG_INFO_CTX(ctx, VDISKP(SyncerContext->VCtx->VDiskLogPrefix, "SyncerScheduler: full sync started: vDiskId# %s syncState# %s", vDiskId.ToString().data(), peerSyncState.SyncState.ToString().data()));
             }
 
-            auto mergerActor = ctx.Register(CreateIndexMergerActor(SyncerContext, ctx.SelfID, GatheredDisksForFullSync, GInfo));
-            ActiveActors.Insert(mergerActor, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
+            const ui64 mergeId = ++LastMergeId;
+            ctx.Send(SyncerContext->SkeletonId, NActors::NewEvent<NSyncer::TEvStartIndexMerger>(mergeId, SyncerContext,
+                GatheredDisksForFullSync, GInfo));
 
-            FullSyncsInProgress[mergerActor].swap(GatheredDisksForFullSync);
+            FullSyncsInProgress[mergeId].swap(GatheredDisksForFullSync);
         }
 
         void EnterFullSyncGatherMode(const TActorContext &ctx) {
