@@ -2,9 +2,13 @@
 #include "defs.h"
 #include <ydb/core/base/blobstorage.h>
 #include <ydb/core/blobstorage/vdisk/common/vdisk_pdiskctx.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/base/blobstorage_hullsatisfactionrank.h>
 #include <ydb/core/blobstorage/vdisk/syncer/blobstorage_syncer_localwriter.h>
 #include <ydb/core/blobstorage/vdisk/anubis_osiris/blobstorage_anubis_osiris.h>
 #include <ydb/core/control/lib/immediate_control_board_impl.h>
+
+#include <array>
+#include <optional>
 
 namespace NKikimr {
 
@@ -30,8 +34,6 @@ namespace NKikimr {
     // and other declarations
     ///////////////////////////////////////////////////////////////////////////////////////////////////
     class TEmergencyQueue;
-    class THull;
-    class TDynamicPDiskWeightsManager;
     class TPDiskCtx;
     class TThrottlingController;
 
@@ -48,6 +50,16 @@ namespace NKikimr {
             TEvBlobStorage::TEvVMultiPut::TPtr ev)>;
 
     ///////////////////////////////////////////////////////////////////////////////////////////////////
+    // THullSatisfactionRanks -- ranks of the Hull databases that TOverloadHandler has to update.
+    // A database without a rank here keeps the one it has.
+    ///////////////////////////////////////////////////////////////////////////////////////////////////
+    struct THullSatisfactionRanks {
+        using TRanks = std::array<std::optional<TSatisfactionRank>, ui32(EHullDbType::Max)>;
+        TRanks Fresh;
+        TRanks Level;
+    };
+
+    ///////////////////////////////////////////////////////////////////////////////////////////////////
     // TOverloadHandler is used to postpone or throttle events if message put rate is too high.
     // Message put rate can be very high, so that we don't have enough time to compact Hull database.
     // We provide two mechanisms to handle this problem:
@@ -62,7 +74,6 @@ namespace NKikimr {
                 const TIntrusivePtr<TVDiskConfig> &vcfg,
                 const TIntrusivePtr<TVDiskContext> &vctx,
                 const TPDiskCtxPtr &pdiskCtx,
-                std::shared_ptr<THull> hull,
                 NMonGroup::TSkeletonOverloadGroup &&mon,
                 TVMovedPatchHandler &&vMovedPatch,
                 TVPatchStartHandler &&vPatchStart,
@@ -70,12 +81,14 @@ namespace NKikimr {
                 TVMultiPutHandler &&vMultiPut);
         ~TOverloadHandler();
 
-        // call it when Hull database is changed (puts, etc) -- it recalculates ranks
-        void ActualizeWeights(const TActorContext &ctx, ui32 mask, bool actualizeLevels = false);
-        // call it when Hull database is changed after compaction -- it recalculates rank and starts
+        // call it when Hull database is changed (puts, etc) -- it updates ranks
+        void ActualizeWeights(const TActorContext &ctx, const THullSatisfactionRanks &ranks);
+        // call it when Hull database is changed after compaction -- it updates ranks and starts
         // processing of postponed events; it returns true when we need to continue event processing
         // also it is called periodically and scheduled according to current throttling speed
-        bool ProcessPostponedEvents(const TActorContext &ctx, int batchSize, bool actualizeLevels);
+        // level0SstCount and inplacedDataSize describe the LogoBlobs database
+        bool ProcessPostponedEvents(const TActorContext &ctx, int batchSize, const THullSatisfactionRanks &ranks,
+            ui64 level0SstCount, ui64 inplacedDataSize);
 
         // Postpone event in case of overload
         template<typename TEv>
@@ -94,7 +107,6 @@ namespace NKikimr {
 
     private:
         TIntrusivePtr<TVDiskContext> VCtx;
-        std::shared_ptr<THull> Hull;
         NMonGroup::TSkeletonOverloadGroup Mon;
         std::unique_ptr<TEmergencyQueue> EmergencyQueue;
         std::shared_ptr<TDynamicPDiskWeightsManager> DynamicPDiskWeightsManager;

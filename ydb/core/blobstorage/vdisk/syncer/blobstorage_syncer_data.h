@@ -118,7 +118,12 @@ namespace NKikimr {
     struct TEvSyncerFullSyncFinished :
             public TEventLocal<TEvSyncerFullSyncFinished, TEvBlobStorage::EvSyncerFullSyncFinished>
     {
+        const ui64 MergeId; // from TEvStartIndexMerger
         std::unordered_map<TVDiskID, NSyncer::TPeerSyncState> PeerSyncStates;
+
+        explicit TEvSyncerFullSyncFinished(ui64 mergeId)
+            : MergeId(mergeId)
+        {}
     };
 
     ////////////////////////////////////////////////////////////////////////////

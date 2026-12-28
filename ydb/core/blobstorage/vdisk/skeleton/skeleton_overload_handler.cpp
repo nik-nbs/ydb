@@ -1,7 +1,5 @@
 #include "skeleton_overload_handler.h"
 #include <ydb/core/blobstorage/vdisk/common/vdisk_pdiskctx.h>
-#include <ydb/core/blobstorage/vdisk/hulldb/base/blobstorage_hullsatisfactionrank.h>
-#include <ydb/core/blobstorage/vdisk/hullop/blobstorage_hull.h>
 #include <ydb/core/control/lib/immediate_control_board_impl.h>
 #include <ydb/core/retro_tracing_impl/spans/lazy_retro_span.h>
 #include <ydb/core/util/queue_inplace.h>
@@ -414,14 +412,12 @@ namespace NKikimr {
             const TIntrusivePtr<TVDiskConfig> &vcfg,
             const TIntrusivePtr<TVDiskContext> &vctx,
             const TPDiskCtxPtr &pdiskCtx,
-            std::shared_ptr<THull> hull,
             NMonGroup::TSkeletonOverloadGroup &&mon,
             TVMovedPatchHandler &&vMovedPatch,
             TVPatchStartHandler &&vPatchStart,
             TVPutHandler &&vput,
             TVMultiPutHandler &&vMultiPut)
         : VCtx(vctx)
-        , Hull(std::move(hull))
         , Mon(std::move(mon))
         , EmergencyQueue(new TEmergencyQueue(Mon, std::move(vMovedPatch), std::move(vPatchStart), std::move(vput),
                 std::move(vMultiPut)))
@@ -431,24 +427,14 @@ namespace NKikimr {
 
     TOverloadHandler::~TOverloadHandler() {}
 
-    void TOverloadHandler::ActualizeWeights(const TActorContext &ctx, ui32 mask, bool actualizeLevels) {
+    void TOverloadHandler::ActualizeWeights(const TActorContext &ctx, const THullSatisfactionRanks &ranks) {
         // Manage PDisk scheduler weights
-        const ui32 f = ui32(EHullDbType::First);
-        const ui32 m = ui32(EHullDbType::Max);
-        // actualize fresh weights
-        for (ui32 t = f; t < m; t++) {
-            if ((1u << t) & mask) {
-                auto type = EHullDbType(t);
-                auto rank = Hull->GetSatisfactionRank(type, ESatisfactionRankType::Fresh);
-                DynamicPDiskWeightsManager->UpdateFreshSatisfactionRank(type, rank);
+        for (ui32 t = ui32(EHullDbType::First); t < ui32(EHullDbType::Max); t++) {
+            if (const auto& rank = ranks.Fresh[t]) {
+                DynamicPDiskWeightsManager->UpdateFreshSatisfactionRank(EHullDbType(t), *rank);
             }
-        }
-        // actualize level weights
-        if (actualizeLevels) {
-            for (ui32 t = f; t < m; t++) {
-                auto type = EHullDbType(t);
-                auto rank = Hull->GetSatisfactionRank(type, ESatisfactionRankType::Level);
-                DynamicPDiskWeightsManager->UpdateLevelSatisfactionRank(type, rank);
+            if (const auto& rank = ranks.Level[t]) {
+                DynamicPDiskWeightsManager->UpdateLevelSatisfactionRank(EHullDbType(t), *rank);
             }
         }
         DynamicPDiskWeightsManager->ApplyUpdates(ctx);
@@ -456,21 +442,19 @@ namespace NKikimr {
         Mon.LevelSatisfactionRankPercent() = (DynamicPDiskWeightsManager->GetLevelRank() * 100u).ToUi64();
     }
 
-    bool TOverloadHandler::ProcessPostponedEvents(const TActorContext &ctx, int batchSize, bool actualizeLevels) {
-        ActualizeWeights(ctx, AllEHullDbTypes, actualizeLevels);
+    bool TOverloadHandler::ProcessPostponedEvents(const TActorContext &ctx, int batchSize, const THullSatisfactionRanks &ranks,
+            ui64 level0SstCount, ui64 inplacedDataSize) {
+        ActualizeWeights(ctx, ranks);
 
         if (DynamicPDiskWeightsManager->StopPuts()) {
             return false;
         }
 
         if (AppData()->FeatureFlags.GetEnableVDiskThrottling()) {
-            const auto& logoBlobs = *Hull->GetHullDs()->LogoBlobs;
-            const ui64 sstCount = logoBlobs.CurSlice->Level0CurSstsNum();
-            const ui64 dataInplacedSize = logoBlobs.GetAllLevelsDataInplaced();
             float occupancy = 1.f - VCtx->GetOutOfSpaceState().GetFreeSpaceShare();
 
             auto now = ctx.Now();
-            ThrottlingController->UpdateState(now, sstCount, dataInplacedSize, occupancy, LogChunkCount);
+            ThrottlingController->UpdateState(now, level0SstCount, inplacedDataSize, occupancy, LogChunkCount);
 
             if (ThrottlingController->IsThrottling()) {
                 ThrottlingController->UpdateTime(now);

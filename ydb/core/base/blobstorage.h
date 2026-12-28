@@ -735,6 +735,8 @@ struct TEvBlobStorage {
         EvVDiskLeaderPeerReset,
         EvUpdateReplTokenPriority,
         EvYieldReplToken,
+        EvStartIndexMerger,
+        EvFindAnubisCandidates,
 
         EvEnd
     };

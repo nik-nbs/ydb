@@ -167,6 +167,7 @@ class TIndexMergerActor : public TActorBootstrapped<TIndexMergerActor> {
     TVDiskContextPtr VCtx;
     TPDiskCtxPtr PDiskCtx;
     TActorId SchedulerActorId;
+    const ui64 MergeId;
     TIntrusivePtr<TBlobStorageGroupInfo> GInfo;
     TVDiskID SelfVDiskId;
 
@@ -347,7 +348,7 @@ class TIndexMergerActor : public TActorBootstrapped<TIndexMergerActor> {
     }
 
     void NotifySchedulerAndDie() {
-        auto msg = NActors::MakeEventUnique<TEvSyncerFullSyncFinished>();
+        auto msg = NActors::MakeEventUnique<TEvSyncerFullSyncFinished>(MergeId);
         for (const auto& [vDiskId, sync] : Syncs) {
             if (sync.Cancelled) {
                 continue;
@@ -359,6 +360,7 @@ class TIndexMergerActor : public TActorBootstrapped<TIndexMergerActor> {
             {"marker", "BSFS28"});
 
         Send(SchedulerActorId, msg.release());
+        Send(SyncerCtx->SkeletonId, NActors::NewEvent<TEvents::TEvGone>());
         PassAway();
     }
 
@@ -597,21 +599,21 @@ public:
     }
 
     TIndexMergerActor(
-            TSyncerContextPtr syncerCtx,
             const TActorId& schedulerActorId,
-            const std::unordered_map<TVDiskID, TPeerSyncState>& syncStates,
-            const TIntrusivePtr<TBlobStorageGroupInfo>& info)
-        : SyncerCtx(std::move(syncerCtx))
+            const TEvStartIndexMerger& request,
+            const THullDs& hullDs)
+        : SyncerCtx(request.SyncerCtx)
         , VCtx(SyncerCtx->VCtx)
         , PDiskCtx(SyncerCtx->PDiskCtx)
         , SchedulerActorId(schedulerActorId)
-        , GInfo(info)
+        , MergeId(request.MergeId)
+        , GInfo(request.GInfo)
         , SelfVDiskId(GInfo->GetVDiskId(VCtx->ShortSelfVDisk))
-        , LogoBlobMerger(VCtx, PDiskCtx, syncStates, SyncerCtx->LevelIndexLogoBlob, MsgQueue)
-        , BlockMerger(VCtx, PDiskCtx, syncStates, SyncerCtx->LevelIndexBlock, MsgQueue)
-        , BarrierMerger(VCtx, PDiskCtx, syncStates, SyncerCtx->LevelIndexBarrier, MsgQueue)
+        , LogoBlobMerger(VCtx, PDiskCtx, request.SyncStates, hullDs.LogoBlobs, MsgQueue)
+        , BlockMerger(VCtx, PDiskCtx, request.SyncStates, hullDs.Blocks, MsgQueue)
+        , BarrierMerger(VCtx, PDiskCtx, request.SyncStates, hullDs.Barriers, MsgQueue)
     {
-        for (const auto& [vdiskId, syncState] : syncStates) {
+        for (const auto& [vdiskId, syncState] : request.SyncStates) {
             auto& sync = Syncs[vdiskId];
             sync.ActorId = GInfo->GetActorId(vdiskId);
             sync.Initial = syncState;
@@ -630,16 +632,11 @@ public:
 };
 
 IActor* CreateIndexMergerActor(
-        TSyncerContextPtr syncerCtx,
         const TActorId& schedulerActorId,
-        const std::unordered_map<TVDiskID, TPeerSyncState>& syncStates,
-        const TIntrusivePtr<TBlobStorageGroupInfo>& info)
+        const TEvStartIndexMerger& request,
+        const THullDs& hullDs)
 {
-    return new TIndexMergerActor(
-        std::move(syncerCtx),
-        schedulerActorId,
-        syncStates,
-        info);
+    return new TIndexMergerActor(schedulerActorId, request, hullDs);
 }
 
 } // namespace NKikimr::NSyncer

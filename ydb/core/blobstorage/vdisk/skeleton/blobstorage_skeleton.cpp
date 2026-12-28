@@ -51,6 +51,8 @@
 #include <ydb/core/blobstorage/vdisk/repl/blobstorage_hullrepljob.h>
 #include <ydb/core/blobstorage/vdisk/syncer/blobstorage_syncer_localwriter.h>
 #include <ydb/core/blobstorage/vdisk/syncer/blobstorage_syncer.h>
+#include <ydb/core/blobstorage/vdisk/syncer/syncer_merger.h>
+#include <ydb/core/blobstorage/vdisk/anubis_osiris/blobstorage_anubisfinder.h>
 #include <ydb/core/blobstorage/vdisk/anubis_osiris/blobstorage_anubisrunner.h>
 #include <ydb/core/blobstorage/vdisk/synclog/blobstorage_synclog.h>
 #include <ydb/core/blobstorage/vdisk/synclog/blobstorage_synclogrecovery.h>
@@ -195,6 +197,25 @@ namespace NKikimr {
             return false;
         }
 
+        // The overload handler does not know the Hull, so it gets the numbers it needs with every call.
+        THullSatisfactionRanks GetHullSatisfactionRanks(ui32 freshMask, bool levels) const {
+            THullSatisfactionRanks ranks;
+            for (ui32 t = ui32(EHullDbType::First); t < ui32(EHullDbType::Max); t++) {
+                const auto type = EHullDbType(t);
+                if (Mask(type) & freshMask) {
+                    ranks.Fresh[t] = Hull->GetSatisfactionRank(type, ESatisfactionRankType::Fresh);
+                }
+                if (levels) {
+                    ranks.Level[t] = Hull->GetSatisfactionRank(type, ESatisfactionRankType::Level);
+                }
+            }
+            return ranks;
+        }
+
+        void ActualizeWeights(const TActorContext &ctx, ui32 mask, bool actualizeLevels = false) {
+            OverloadHandler->ActualizeWeights(ctx, GetHullSatisfactionRanks(mask, actualizeLevels));
+        }
+
         void ProcessPostponedEvents(const TActorContext &ctx, bool actualizeLevels) {
             if (!OverloadHandler) {
                 return;
@@ -202,7 +223,10 @@ namespace NKikimr {
             // we perform postponed events processing in batch to prioritize emergency
             // queue over new incoming messages; we still make pauses to allow handling
             // of other messages, 'Gets' for instance
-            bool proceedFurther = OverloadHandler->ProcessPostponedEvents(ctx, 16, actualizeLevels);
+            const auto& logoBlobs = *Hull->GetHullDs()->LogoBlobs;
+            bool proceedFurther = OverloadHandler->ProcessPostponedEvents(ctx, 16,
+                GetHullSatisfactionRanks(AllEHullDbTypes, actualizeLevels),
+                logoBlobs.CurSlice->Level0CurSstsNum(), logoBlobs.GetAllLevelsDataInplaced());
             if (proceedFurther) {
                 ctx.Send(ctx.SelfID, NActors::NewEvent<TEvKickEmergencyPutQueue>());
             }
@@ -1012,7 +1036,7 @@ namespace NKikimr {
             }
 
             // Manage PDisk scheduler weights
-            OverloadHandler->ActualizeWeights(ctx, Mask(EHullDbType::LogoBlobs));
+            ActualizeWeights(ctx, Mask(EHullDbType::LogoBlobs));
 
             if (lsnCount) {
                 ctx.Send(Db->LoggerID, evLogs.release());
@@ -1172,7 +1196,7 @@ namespace NKikimr {
             }
 
             // Manage PDisk scheduler weights
-            OverloadHandler->ActualizeWeights(ctx, Mask(EHullDbType::LogoBlobs));
+            ActualizeWeights(ctx, Mask(EHullDbType::LogoBlobs));
 
             if (!info.IsHugeBlob) {
                 NPDisk::TEvMultiLog::TItem log = CreatePutLogEvent<TLoggedRecVPut>(ctx, "TEvVPut", ev->Sender, ev->Cookie,
@@ -1556,7 +1580,7 @@ namespace NKikimr {
                 return;
             }
 
-            OverloadHandler->ActualizeWeights(ctx, Mask(EHullDbType::Blocks));
+            ActualizeWeights(ctx, Mask(EHullDbType::Blocks));
 
             std::unique_ptr<NPDisk::TEvLog> versionLogMsg;
 
@@ -1708,7 +1732,7 @@ namespace NKikimr {
                 return;
             }
 
-            OverloadHandler->ActualizeWeights(ctx,
+            ActualizeWeights(ctx,
                 Mask(EHullDbType::LogoBlobs) | Mask(EHullDbType::Barriers));
 
             std::unique_ptr<TEvBlobStorage::TEvVCollectGarbageResult> result(CreateResult(VCtx, NKikimrProto::OK, TString(), ev,
@@ -2167,7 +2191,7 @@ namespace NKikimr {
             auto result = NActors::MakeEventUnique<TEvLocalSyncDataResult>(NKikimrProto::OK, now, SyncLogIFaceGroup.LocalSyncResMsgsPtr(),
                 nullptr);
 
-            OverloadHandler->ActualizeWeights(ctx, AllEHullDbTypes);
+            ActualizeWeights(ctx, AllEHullDbTypes);
 
             Hull->AddLocalSyncDataInFlight(ev->Get()->LogoBlobsSize, ev->Get()->BlocksSize, ev->Get()->BarriersSize);
 
@@ -2309,7 +2333,7 @@ namespace NKikimr {
             TLsnSeg seg = Db->LsnMngr->AllocLsnForHullAndSyncLog();
 
             // Manage PDisk scheduler weights
-            OverloadHandler->ActualizeWeights(ctx, Mask(EHullDbType::LogoBlobs));
+            ActualizeWeights(ctx, Mask(EHullDbType::LogoBlobs));
 
             auto result = NActors::MakeEventUnique<TEvAnubisOsirisPutResult>(NKikimrProto::OK, now,
                 (msg->IsAnubis() ? IFaceMonGroup->AnubisPutResMsgsPtr() : IFaceMonGroup->OsirisPutResMsgsPtr()), nullptr);
@@ -2344,6 +2368,17 @@ namespace NKikimr {
         void Handle(TEvTakeHullSnapshot::TPtr &ev, const TActorContext &ctx) {
             auto fullSnap = ev->Get()->Index ? Hull->GetIndexSnapshot() : Hull->GetSnapshot();
             ctx.Send(ev->Sender, NActors::NewEvent<TEvTakeHullSnapshotResult>(std::move(fullSnap)));
+        }
+
+        void Handle(TEvFindAnubisCandidates::TPtr &ev, const TActorContext &ctx) {
+            auto snap = Hull->GetIndexSnapshot();
+            RunInBatchPool(ctx, CreateAnubisCandidatesFinder(HullCtx, ev->Sender, ev->Get()->Pos,
+                std::move(snap.LogoBlobsSnap), std::move(snap.BarriersSnap)));
+        }
+
+        void Handle(NSyncer::TEvStartIndexMerger::TPtr &ev, const TActorContext &ctx) {
+            const TActorId aid = ctx.Register(NSyncer::CreateIndexMergerActor(ev->Sender, *ev->Get(), *Hull->GetHullDs()));
+            ActiveActors.Insert(aid, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
         }
 
         ////////////////////////////////////////////////////////////////////////
@@ -2816,7 +2851,7 @@ namespace NKikimr {
                 this->PrivateHandle(ev, ctx);
             };
             NMonGroup::TSkeletonOverloadGroup overloadMonGroup(VCtx->VDiskCounters, "subsystem", "emergency");
-            OverloadHandler = std::make_unique<TOverloadHandler>(Config, VCtx, PDiskCtx, Hull,
+            OverloadHandler = std::make_unique<TOverloadHandler>(Config, VCtx, PDiskCtx,
                 std::move(overloadMonGroup), std::move(vMovedPatch), std::move(vPatchStart), std::move(vput),
                 std::move(vMultiPutHandler));
             ScheduleWakeupEmergencyPutQueue(ctx);
@@ -2829,7 +2864,7 @@ namespace NKikimr {
             }
 
             // actualize weights before we start
-            OverloadHandler->ActualizeWeights(ctx, AllEHullDbTypes, true);
+            ActualizeWeights(ctx, AllEHullDbTypes, true);
 
             // run Anubis
             if (Config->RunAnubis && !Config->BaseInfo.DonorMode) {
@@ -2866,9 +2901,6 @@ namespace NKikimr {
                     Db->LoggerID,
                     Db->LogCutterID,
                     Db->SyncLogID,
-                    Hull->GetHullDs()->LogoBlobs,
-                    Hull->GetHullDs()->Blocks,
-                    Hull->GetHullDs()->Barriers,
                     Config,
                     StartupDataSyncBlockedUntilCutLsn);
                 // syncer performes sync recovery
@@ -3922,6 +3954,8 @@ namespace NKikimr {
             CFunc(TEvBlobStorage::EvKickEmergencyPutQueue, KickEmergencyPutQueue)
             CFunc(TEvBlobStorage::EvWakeupEmergencyPutQueue, WakeupEmergencyPutQueue)
             HFunc(TEvTakeHullSnapshot, Handle)
+            HFunc(TEvFindAnubisCandidates, Handle)
+            HFunc(NSyncer::TEvStartIndexMerger, Handle)
             HFunc(NMon::TEvHttpInfo, Handle)
             HFunc(TEvVDiskStatRequest, Handle)
             CFunc(TEvBlobStorage::EvTimeToUpdateStats, UpdateWhiteboard)
@@ -4014,6 +4048,8 @@ namespace NKikimr {
             HFunc(TEvBlobStorage::TEvVTakeSnapshot, Handle)
             HFunc(TEvBlobStorage::TEvVReleaseSnapshot, Handle)
             HFunc(TEvTakeHullSnapshot, Handle)
+            HFunc(TEvFindAnubisCandidates, Handle)
+            HFunc(NSyncer::TEvStartIndexMerger, Handle)
             HFunc(NMon::TEvHttpInfo, Handle)
             HFunc(TEvVDiskStatRequest, Handle)
             CFunc(TEvBlobStorage::EvTimeToUpdateStats, UpdateWhiteboard)
