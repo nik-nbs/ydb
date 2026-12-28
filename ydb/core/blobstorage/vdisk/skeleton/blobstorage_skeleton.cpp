@@ -196,6 +196,25 @@ namespace NKikimr {
             return false;
         }
 
+        // The overload handler does not know the Hull, so it gets the numbers it needs with every call.
+        THullSatisfactionRanks GetHullSatisfactionRanks(ui32 freshMask, bool levels) const {
+            THullSatisfactionRanks ranks;
+            for (ui32 t = ui32(EHullDbType::First); t < ui32(EHullDbType::Max); t++) {
+                const auto type = EHullDbType(t);
+                if (Mask(type) & freshMask) {
+                    ranks.Fresh[t] = Hull->GetSatisfactionRank(type, ESatisfactionRankType::Fresh);
+                }
+                if (levels) {
+                    ranks.Level[t] = Hull->GetSatisfactionRank(type, ESatisfactionRankType::Level);
+                }
+            }
+            return ranks;
+        }
+
+        void ActualizeWeights(const TActorContext &ctx, ui32 mask, bool actualizeLevels = false) {
+            OverloadHandler->ActualizeWeights(ctx, GetHullSatisfactionRanks(mask, actualizeLevels));
+        }
+
         void ProcessPostponedEvents(const TActorContext &ctx, bool actualizeLevels) {
             if (!OverloadHandler) {
                 return;
@@ -203,7 +222,10 @@ namespace NKikimr {
             // we perform postponed events processing in batch to prioritize emergency
             // queue over new incoming messages; we still make pauses to allow handling
             // of other messages, 'Gets' for instance
-            bool proceedFurther = OverloadHandler->ProcessPostponedEvents(ctx, 16, actualizeLevels);
+            const auto& logoBlobs = *Hull->GetHullDs()->LogoBlobs;
+            bool proceedFurther = OverloadHandler->ProcessPostponedEvents(ctx, 16,
+                GetHullSatisfactionRanks(AllEHullDbTypes, actualizeLevels),
+                logoBlobs.CurSlice->Level0CurSstsNum(), logoBlobs.GetAllLevelsDataInplaced());
             if (proceedFurther) {
                 ctx.Send(ctx.SelfID, NActors::NewEvent<TEvKickEmergencyPutQueue>());
             }
@@ -1013,7 +1035,7 @@ namespace NKikimr {
             }
 
             // Manage PDisk scheduler weights
-            OverloadHandler->ActualizeWeights(ctx, Mask(EHullDbType::LogoBlobs));
+            ActualizeWeights(ctx, Mask(EHullDbType::LogoBlobs));
 
             if (lsnCount) {
                 ctx.Send(Db->LoggerID, evLogs.release());
@@ -1173,7 +1195,7 @@ namespace NKikimr {
             }
 
             // Manage PDisk scheduler weights
-            OverloadHandler->ActualizeWeights(ctx, Mask(EHullDbType::LogoBlobs));
+            ActualizeWeights(ctx, Mask(EHullDbType::LogoBlobs));
 
             if (!info.IsHugeBlob) {
                 NPDisk::TEvMultiLog::TItem log = CreatePutLogEvent<TLoggedRecVPut>(ctx, "TEvVPut", ev->Sender, ev->Cookie,
@@ -1557,7 +1579,7 @@ namespace NKikimr {
                 return;
             }
 
-            OverloadHandler->ActualizeWeights(ctx, Mask(EHullDbType::Blocks));
+            ActualizeWeights(ctx, Mask(EHullDbType::Blocks));
 
             std::unique_ptr<NPDisk::TEvLog> versionLogMsg;
 
@@ -1709,7 +1731,7 @@ namespace NKikimr {
                 return;
             }
 
-            OverloadHandler->ActualizeWeights(ctx,
+            ActualizeWeights(ctx,
                 Mask(EHullDbType::LogoBlobs) | Mask(EHullDbType::Barriers));
 
             std::unique_ptr<TEvBlobStorage::TEvVCollectGarbageResult> result(CreateResult(VCtx, NKikimrProto::OK, TString(), ev,
@@ -2168,7 +2190,7 @@ namespace NKikimr {
             auto result = NActors::MakeEventUnique<TEvLocalSyncDataResult>(NKikimrProto::OK, now, SyncLogIFaceGroup.LocalSyncResMsgsPtr(),
                 nullptr);
 
-            OverloadHandler->ActualizeWeights(ctx, AllEHullDbTypes);
+            ActualizeWeights(ctx, AllEHullDbTypes);
 
             Hull->AddLocalSyncDataInFlight(ev->Get()->LogoBlobsSize, ev->Get()->BlocksSize, ev->Get()->BarriersSize);
 
@@ -2310,7 +2332,7 @@ namespace NKikimr {
             TLsnSeg seg = Db->LsnMngr->AllocLsnForHullAndSyncLog();
 
             // Manage PDisk scheduler weights
-            OverloadHandler->ActualizeWeights(ctx, Mask(EHullDbType::LogoBlobs));
+            ActualizeWeights(ctx, Mask(EHullDbType::LogoBlobs));
 
             auto result = NActors::MakeEventUnique<TEvAnubisOsirisPutResult>(NKikimrProto::OK, now,
                 (msg->IsAnubis() ? IFaceMonGroup->AnubisPutResMsgsPtr() : IFaceMonGroup->OsirisPutResMsgsPtr()), nullptr);
@@ -2822,7 +2844,7 @@ namespace NKikimr {
                 this->PrivateHandle(ev, ctx);
             };
             NMonGroup::TSkeletonOverloadGroup overloadMonGroup(VCtx->VDiskCounters, "subsystem", "emergency");
-            OverloadHandler = std::make_unique<TOverloadHandler>(Config, VCtx, PDiskCtx, Hull,
+            OverloadHandler = std::make_unique<TOverloadHandler>(Config, VCtx, PDiskCtx,
                 std::move(overloadMonGroup), std::move(vMovedPatch), std::move(vPatchStart), std::move(vput),
                 std::move(vMultiPutHandler));
             ScheduleWakeupEmergencyPutQueue(ctx);
@@ -2835,7 +2857,7 @@ namespace NKikimr {
             }
 
             // actualize weights before we start
-            OverloadHandler->ActualizeWeights(ctx, AllEHullDbTypes, true);
+            ActualizeWeights(ctx, AllEHullDbTypes, true);
 
             // run Anubis
             if (Config->RunAnubis && !Config->BaseInfo.DonorMode) {
