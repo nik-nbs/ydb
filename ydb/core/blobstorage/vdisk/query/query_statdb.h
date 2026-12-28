@@ -7,13 +7,17 @@
 
 namespace NKikimr {
 
+    // TSstIndex is the LogoBlob SST index form of the VDisk: the actor takes snapshots of it between quanta,
+    // so it is given explicitly for Blocks and Barriers
+    template <class TSstIndex>
     IActor* CreateLevelIndexStatActor(
         const TIntrusivePtr<THullCtx>& hullCtx,
         const TActorId& parentId,
-        TLogoBlobsSnapshot&& snapshot,
+        TLogoBlobsSnapshot<TSstIndex>&& snapshot,
         TEvBlobStorage::TEvVDbStat::TPtr& ev,
         std::unique_ptr<TEvBlobStorage::TEvVDbStatResult> result);
 
+    template <class TSstIndex>
     IActor* CreateLevelIndexStatActor(
         const TIntrusivePtr<THullCtx>& hullCtx,
         const TActorId& parentId,
@@ -21,6 +25,7 @@ namespace NKikimr {
         TEvBlobStorage::TEvVDbStat::TPtr& ev,
         std::unique_ptr<TEvBlobStorage::TEvVDbStatResult> result);
 
+    template <class TSstIndex>
     IActor* CreateLevelIndexStatActor(
         const TIntrusivePtr<THullCtx>& hullCtx,
         const TActorId& parentId,
@@ -28,10 +33,11 @@ namespace NKikimr {
         TEvBlobStorage::TEvVDbStat::TPtr& ev,
         std::unique_ptr<TEvBlobStorage::TEvVDbStatResult> result);
 
+    template <class TSstIndex>
     IActor* CreateLevelIndexStatActor(
         const TIntrusivePtr<THullCtx>& hullCtx,
         const TActorId& parentId,
-        TLogoBlobsSnapshot&& snapshot,
+        TLogoBlobsSnapshot<TSstIndex>&& snapshot,
         TEvGetLogoBlobIndexStatRequest::TPtr& ev,
         std::unique_ptr<TEvGetLogoBlobIndexStatResponse> result);
 

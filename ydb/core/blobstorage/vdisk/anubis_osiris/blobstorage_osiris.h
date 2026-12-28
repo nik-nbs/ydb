@@ -35,13 +35,14 @@ namespace NKikimr {
     // NOTE: after recovery of data there can be some blobs that VDisk confirmed to
     // the DS Proxy, but didn't sync with other VDisks, these blobs must be resurrected.
     ////////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor *CreateHullOsiris(
             const TActorId &notifyId,
             const TActorId &parentId,
             const TActorId &skeletonId,
             TIntrusivePtr<TBlobStorageGroupInfo> groupInfo,
             const THullCtxPtr& hullCtx,
-            TLogoBlobsSnapshot&& logoBlobsSnap,
+            TLogoBlobsSnapshot<TSstIndex>&& logoBlobsSnap,
             NBarriers::TMemViewSnap barriersMemViewSnap,
             ui64 confirmedLsn,
             ui64 maxInFly);

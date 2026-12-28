@@ -1,20 +1,23 @@
 #include "skeleton_fresh_admission.h"
 #include <ydb/core/blobstorage/vdisk/hullop/blobstorage_hull.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <library/cpp/monlib/service/pages/templates.h>
 
 #define YDB_LOG_THIS_FILE_COMPONENT NKikimrServices::BS_SKELETON
 
 namespace NKikimr {
 
-    TFreshAdmissionGate::TFreshAdmissionGate(TIntrusivePtr<TVDiskContext> vctx, TPDiskCtxPtr pdiskCtx,
-            std::shared_ptr<THull> hull, TRedispatch redispatch)
+    template <class TSstIndex>
+    TFreshAdmissionGate<TSstIndex>::TFreshAdmissionGate(TIntrusivePtr<TVDiskContext> vctx, TPDiskCtxPtr pdiskCtx,
+            std::shared_ptr<THull<TSstIndex>> hull, TRedispatch redispatch)
         : VCtx(std::move(vctx))
         , PDiskCtx(std::move(pdiskCtx))
         , Hull(std::move(hull))
         , Redispatch(std::move(redispatch))
     {}
 
-    TFreshAdmissionGate::EDecision TFreshAdmissionGate::Decide(const TFreshAdmission& admission,
+    template <class TSstIndex>
+    typename TFreshAdmissionGate<TSstIndex>::EDecision TFreshAdmissionGate<TSstIndex>::Decide(const TFreshAdmission& admission,
             ESpaceColor refuseAtColor, bool housekeeping, const TActorContext& ctx, NPDisk::EAllocationPurpose purpose) {
         if (admission.Empty()) {
             return EDecision::Admitted;
@@ -53,7 +56,8 @@ namespace NKikimr {
         return EDecision::Wait;
     }
 
-    void TFreshAdmissionGate::Park(std::unique_ptr<IEventHandle> ev) {
+    template <class TSstIndex>
+    void TFreshAdmissionGate<TSstIndex>::Park(std::unique_ptr<IEventHandle> ev) {
         if (Draining) {
             // The event being handled again could not be decided: it stays at the head of the line.
             Parked.push_front(std::move(ev));
@@ -63,19 +67,22 @@ namespace NKikimr {
         }
     }
 
-    void TFreshAdmissionGate::Land(const TFreshAdmission& admission, const TActorContext& ctx) {
+    template <class TSstIndex>
+    void TFreshAdmissionGate<TSstIndex>::Land(const TFreshAdmission& admission, const TActorContext& ctx) {
         if (!admission.Empty()) {
             Hull->LandInFresh(admission, ctx);
         }
     }
 
-    void TFreshAdmissionGate::Kick(const TActorContext& ctx) {
+    template <class TSstIndex>
+    void TFreshAdmissionGate<TSstIndex>::Kick(const TActorContext& ctx) {
         if (!Draining) {
             Drain(ctx);
         }
     }
 
-    void TFreshAdmissionGate::Handle(NPDisk::TEvChunkReserveResult::TPtr& ev, const TActorContext& ctx) {
+    template <class TSstIndex>
+    void TFreshAdmissionGate<TSstIndex>::Handle(NPDisk::TEvChunkReserveResult::TPtr& ev, const TActorContext& ctx) {
         const auto *msg = ev->Get();
         Y_VERIFY_S(InFlight, VCtx->VDiskLogPrefix << "unexpected " << msg->ToString());
         const TReservation reservation = *std::exchange(InFlight, std::nullopt);
@@ -124,7 +131,8 @@ namespace NKikimr {
         Drain(ctx);
     }
 
-    void TFreshAdmissionGate::Drain(const TActorContext& ctx) {
+    template <class TSstIndex>
+    void TFreshAdmissionGate<TSstIndex>::Drain(const TActorContext& ctx) {
         while (!Parked.empty() && !InFlight) {
             std::unique_ptr<IEventHandle> ev = std::move(Parked.front());
             Parked.pop_front();
@@ -145,7 +153,8 @@ namespace NKikimr {
         }
     }
 
-    void TFreshAdmissionGate::RenderHtml(IOutputStream& str) const {
+    template <class TSstIndex>
+    void TFreshAdmissionGate<TSstIndex>::RenderHtml(IOutputStream& str) const {
         HTML(str) {
             DIV_CLASS("panel panel-info") {
                 DIV_CLASS("panel-heading") {
@@ -170,5 +179,9 @@ namespace NKikimr {
             }
         }
     }
+
+#define INSTANTIATE(TSstIndex) template class TFreshAdmissionGate<TSstIndex>;
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

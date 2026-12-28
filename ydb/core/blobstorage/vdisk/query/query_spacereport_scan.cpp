@@ -155,10 +155,9 @@ namespace {
             const TMemRecLogoBlob& memRec,
             const TDiskPart* outbound,
             const TKeyLogoBlob& key,
-            ui64 circaLsn,
-            const TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>* sst)
+            ui64 circaLsn)
     {
-        IndexMerger.AddFromSegment(memRec, outbound, key, circaLsn, sst);
+        IndexMerger.AddFromSegment(memRec, outbound, key, circaLsn, nullptr);
     }
 
     void TLogoBlobSpaceMerger::RecordMemParts(const TMemRecLogoBlob& memRec) {
@@ -303,13 +302,12 @@ namespace {
             const TDiskPart* outbound,
             const TKeyLogoBlob& key,
             ui64 circaLsn,
-            const TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>* sst)
+            std::nullptr_t)
     {
         CheckKey(key);
-        MergeIndexFromSegment(memRec, outbound, key, circaLsn, sst);
+        MergeIndexFromSegment(memRec, outbound, key, circaLsn);
         BaseMetadataBytes += sizeof(TKeyLogoBlob) + sizeof(TMemRecLogoBlob);
         ++Conclusion.PhysicalSstRecords;
-        Conclusion.PhysicalSsts.AddIfLastKey<TKeyLogoBlob, TMemRecLogoBlob>(key, sst, AppendBlockSize);
 
         const TBlobType::EType type = memRec.GetType();
         if (type == TBlobType::MemBlob || !memRec.HasData()) {

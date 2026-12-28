@@ -7,6 +7,7 @@
 namespace NKikimr {
 
     struct THullCtx;
+    template <class TSstIndex>
     struct THullDs;
     class TPDiskCtx;
     class TControlWrapper;
@@ -42,11 +43,12 @@ namespace NKikimr {
     // CreateLevelIndexQueryActor
     // Handle a TEvVGet query on Hull database snapshot
     //////////////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor *CreateLevelIndexQueryActor(
                 std::shared_ptr<TQueryCtx> &queryCtx,
                 TReadQueryKeepChecker &&keepChecker,
                 const TActorContext &ctx,
-                THullQuerySnap &&querySnap,
+                THullQuerySnap<TSstIndex> &&querySnap,
                 const TActorId &parentId,
                 TEvBlobStorage::TEvVGet::TPtr &ev,
                 std::unique_ptr<TEvBlobStorage::TEvVGetResult> result,
@@ -80,8 +82,9 @@ namespace NKikimr {
     // Handle a TEvVDbStat query on Hull database snapshot
     ////////////////////////////////////////////////////////////////////////////
     class THugeBlobCtx;
+    template <class TSstIndex>
     IActor *CreateDbStatActor(
-            const THullDs &hullDs,
+            const THullDs<TSstIndex> &hullDs,
             const std::shared_ptr<THugeBlobCtx> &hugeBlobCtx,
             const TActorContext &ctx,
             const TActorId &parentId,
@@ -91,6 +94,7 @@ namespace NKikimr {
     // Periodically collects and caches a weak, monitoring-only view of
     // VDisk-owned chunk space. Hull scanning is delegated to a batch-pool
     // worker that reacquires snapshots between short scan quanta.
+    template <class TSstIndex>
     IActor *CreateVDiskSpaceReportManager(
             const TIntrusivePtr<THullCtx>& hullCtx,
             const std::shared_ptr<THugeBlobCtx>& hugeBlobCtx,
@@ -105,6 +109,7 @@ namespace NKikimr {
             ui32 pdiskId,
             ui32 vdiskSlotId);
 
-    IActor *CreateMonStreamActor(THullDsSnap&& fullSnap, TEvBlobStorage::TEvMonStreamQuery::TPtr& ev);
+    template <class TSstIndex>
+    IActor *CreateMonStreamActor(THullDsSnap<TSstIndex>&& fullSnap, TEvBlobStorage::TEvMonStreamQuery::TPtr& ev);
 
 } // NKikimr

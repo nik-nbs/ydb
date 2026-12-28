@@ -401,8 +401,9 @@ namespace NKikimr {
             using TSortedLevel = typename TLevelSliceSnapshot::TSortedLevel;
             using TLevelSegmentPtr = typename TLevelSliceSnapshot::TLevelSegmentPtr;
             using TSegments = typename TLevelSliceSnapshot::TSegments;
-            using TUtils = ::NKikimr::NHullComp::TUtils<TKey, TMemRec>;
-            using TLevelSstPtr = typename TLevelSegment<TKey, TMemRec>::TLevelSstPtr;
+            using TLevelSegment = typename TLevelSliceSnapshot::TLevelSegment;
+            using TUtils = ::NKikimr::NHullComp::TUtils<TKey, TMemRec, typename TLevelSegment::TIndex>;
+            using TLevelSstPtr = typename TLevelSegment::TLevelSstPtr;
 
             TBalanceLevelX(
                     TIntrusivePtr<THullCtx> hullCtx,
@@ -553,15 +554,15 @@ namespace NKikimr {
         ////////////////////////////////////////////////////////////////////////////
         // NHullComp::TStrategyBalance
         ////////////////////////////////////////////////////////////////////////////
-        template <class TKey, class TMemRec>
+        template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
         class TStrategyBalance {
         public:
-            using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>;
-            using TLevelSliceSnapshot = ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec>;
+            using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>;
+            using TLevelSliceSnapshot = ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec, TSstIndex>;
             using TSortedLevel = typename TLevelSliceSnapshot::TSortedLevel;
             using TLevelSegmentPtr = typename TLevelSliceSnapshot::TLevelSegmentPtr;
             using TSegments = typename TLevelSliceSnapshot::TSegments;
-            using TTask = ::NKikimr::NHullComp::TTask<TKey, TMemRec>;
+            using TTask = ::NKikimr::NHullComp::TTask<TKey, TMemRec, TSstIndex>;
             using TBalanceLevel0 = ::NKikimr::NHullComp::TBalanceLevel0<TKey,
                     TLevelSliceSnapshot, typename TTask::TCompactSsts>;
             using TBalancePartiallySortedLevels = ::NKikimr::NHullComp::TBalancePartiallySortedLevels<TKey,
@@ -632,7 +633,7 @@ namespace NKikimr {
                 if (FreeChunksBudget == Max<ui32>()) {
                     return true;
                 }
-                const ui32 estimated = TUtils<TKey, TMemRec>::EstimateCompactSstsOutputChunks(
+                const ui32 estimated = TUtils<TKey, TMemRec, TSstIndex>::EstimateCompactSstsOutputChunks(
                     Task->CompactSsts, HullCtx->ChunkSize, AppendBlockSize, StripeSstBytes, Yield);
                 if (estimated <= FreeChunksBudget) {
                     return true;

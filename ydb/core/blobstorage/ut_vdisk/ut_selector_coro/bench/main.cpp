@@ -28,7 +28,7 @@ class TBatch : public TActorBootstrapped<TBatch> {
     ui32 Remaining;
 
     STFUNC(Receive) {
-        const auto* selected = ev->Get<TSelected<TKeyLogoBlob, TMemRecLogoBlob>>();
+        const auto* selected = ev->Get<TSelected<TKeyLogoBlob, TMemRecLogoBlob, NSelectorTest::TVDiskSstIndex>>();
         Y_ABORT_UNLESS(selected->Action == ActNothing);
         if (!--Remaining) {
             Done.set_value();
@@ -47,8 +47,8 @@ public:
     void Bootstrap() {
         Become(&TBatch::Receive);
         for (auto& input : Inputs) {
-            Register(CreateSelectorActor(UseCoroutine, *input->Ds, *input->Index, input->Params, SelfId(),
-                std::make_unique<TTask<TKeyLogoBlob, TMemRecLogoBlob>>(), false));
+            Register(CreateSelectorActor(UseCoroutine, input->Ds->HullCtx, input->Ds->Barriers, *input->Index, input->Params, SelfId(),
+                std::make_unique<TTask<TKeyLogoBlob, TMemRecLogoBlob, NSelectorTest::TVDiskSstIndex>>(), false));
         }
     }
 };

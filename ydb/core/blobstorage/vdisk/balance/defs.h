@@ -39,8 +39,6 @@ namespace NKikimr {
         NMonGroup::TBalancingGroup MonGroup;
         NMonGroup::TReplGroup ReplMonGroup;
 
-        NKikimr::THullDsSnap Snap;
-
         TIntrusivePtr<TVDiskConfig> VDiskCfg;
         TIntrusivePtr<TBlobStorageGroupInfo> GInfo;
 
@@ -52,7 +50,6 @@ namespace NKikimr {
             TPDiskCtxPtr pDiskCtx,
             THugeBlobCtxPtr hugeBlobCtx,
             TActorId skeletonId,
-            NKikimr::THullDsSnap snap,
             TIntrusivePtr<TVDiskConfig> vDiskCfg,
             TIntrusivePtr<TBlobStorageGroupInfo> gInfo,
             ui32 minHugeBlobInBytes
@@ -64,7 +61,6 @@ namespace NKikimr {
             , SkeletonId(skeletonId)
             , MonGroup(VCtx->VDiskCounters.Regular, "subsystem", "balancing")
             , ReplMonGroup(VCtx->VDiskCounters, "subsystem", "repl")
-            , Snap(std::move(snap))
             , VDiskCfg(std::move(vDiskCfg))
             , GInfo(std::move(gInfo))
             , MinHugeBlobInBytes(minHugeBlobInBytes)

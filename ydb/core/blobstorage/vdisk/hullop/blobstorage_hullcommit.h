@@ -46,18 +46,18 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////////
     // TBaseHullDbCommitter
     ////////////////////////////////////////////////////////////////////////////////
-    template<typename TKey, typename TMemRec, THullCommitFinished::EType NotifyType,
+    template<typename TKey, typename TMemRec, typename TSstIndex, THullCommitFinished::EType NotifyType,
         NKikimrServices::TActivity::EType DerivedActivityType>
     class TBaseHullDbCommitter
-        : public TActorBootstrapped<TBaseHullDbCommitter<TKey, TMemRec, NotifyType, DerivedActivityType>>
+        : public TActorBootstrapped<TBaseHullDbCommitter<TKey, TMemRec, TSstIndex, NotifyType, DerivedActivityType>>
     {
     protected:
-        friend class TActorBootstrapped<TBaseHullDbCommitter<TKey, TMemRec, NotifyType, DerivedActivityType>>;
+        friend class TActorBootstrapped<TBaseHullDbCommitter<TKey, TMemRec, TSstIndex, NotifyType, DerivedActivityType>>;
 
-        using TLevelIndex = NKikimr::TLevelIndex<TKey, TMemRec>;
-        using TLevelSegment = NKikimr::TLevelSegment<TKey, TMemRec>;
+        using TLevelIndex = NKikimr::TLevelIndex<TKey, TMemRec, TSstIndex>;
+        using TLevelSegment = NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>;
         using TLevelSegmentPtr = TIntrusivePtr<TLevelSegment>;
-        using TThis = TBaseHullDbCommitter<TKey, TMemRec, NotifyType, DerivedActivityType>;
+        using TThis = TBaseHullDbCommitter<TKey, TMemRec, TSstIndex, NotifyType, DerivedActivityType>;
 
         struct THullCommitMeta {
             TVector<ui32>    CommitChunks;      // chunks to commit within this log entry
@@ -329,11 +329,11 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TAsyncAdvanceLsnCommitter
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
     class TAsyncAdvanceLsnCommitter
-        : public TBaseHullDbCommitter<TKey, TMemRec, THullCommitFinished::CommitAdvanceLsn, NKikimrServices::TActivity::BS_ASYNC_LSN_COMMITTER>
+        : public TBaseHullDbCommitter<TKey, TMemRec, TSstIndex, THullCommitFinished::CommitAdvanceLsn, NKikimrServices::TActivity::BS_ASYNC_LSN_COMMITTER>
     {
-        using TBase = TBaseHullDbCommitter<TKey, TMemRec, THullCommitFinished::CommitAdvanceLsn, NKikimrServices::TActivity::BS_ASYNC_LSN_COMMITTER>;
+        using TBase = TBaseHullDbCommitter<TKey, TMemRec, TSstIndex, THullCommitFinished::CommitAdvanceLsn, NKikimrServices::TActivity::BS_ASYNC_LSN_COMMITTER>;
 
     public:
         TAsyncAdvanceLsnCommitter(
@@ -357,11 +357,11 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TAsyncFreshCommitter
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
     class TAsyncFreshCommitter :
-        public TBaseHullDbCommitter<TKey, TMemRec, THullCommitFinished::CommitFresh, NKikimrServices::TActivity::BS_ASYNC_FRESH_COMMITTER>
+        public TBaseHullDbCommitter<TKey, TMemRec, TSstIndex, THullCommitFinished::CommitFresh, NKikimrServices::TActivity::BS_ASYNC_FRESH_COMMITTER>
     {
-        using TBase = TBaseHullDbCommitter<TKey, TMemRec, THullCommitFinished::CommitFresh, NKikimrServices::TActivity::BS_ASYNC_FRESH_COMMITTER>;
+        using TBase = TBaseHullDbCommitter<TKey, TMemRec, TSstIndex, THullCommitFinished::CommitFresh, NKikimrServices::TActivity::BS_ASYNC_FRESH_COMMITTER>;
 
         void OnLogResult(NPDisk::TEvLogResult* /*msg*/) override {
             TBase::LevelIndex->FreshCompactionFinished();
@@ -397,11 +397,11 @@ namespace NKikimr {
     // TAsyncLevelCommitter
     ////////////////////////////////////////////////////////////////////////////
 
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
     class TAsyncLevelCommitter
-        : public TBaseHullDbCommitter<TKey, TMemRec, THullCommitFinished::CommitLevel, NKikimrServices::TActivity::BS_ASYNC_LEVEL_COMMITTER>
+        : public TBaseHullDbCommitter<TKey, TMemRec, TSstIndex, THullCommitFinished::CommitLevel, NKikimrServices::TActivity::BS_ASYNC_LEVEL_COMMITTER>
     {
-        using TBase = TBaseHullDbCommitter<TKey, TMemRec, THullCommitFinished::CommitLevel, NKikimrServices::TActivity::BS_ASYNC_LEVEL_COMMITTER>;
+        using TBase = TBaseHullDbCommitter<TKey, TMemRec, TSstIndex, THullCommitFinished::CommitLevel, NKikimrServices::TActivity::BS_ASYNC_LEVEL_COMMITTER>;
 
     public:
         TAsyncLevelCommitter(
@@ -432,12 +432,12 @@ namespace NKikimr {
     // TAsyncReplSstCommitter
     ////////////////////////////////////////////////////////////////////////////////
 
-    template<typename TKey, typename TMemRec>
+    template<typename TKey, typename TMemRec, typename TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
     class TAsyncReplSstCommitter
-        : public TBaseHullDbCommitter<TKey, TMemRec, THullCommitFinished::CommitReplSst, NKikimrServices::TActivity::BS_ASYNC_REPLSST_COMMITTER>
+        : public TBaseHullDbCommitter<TKey, TMemRec, TSstIndex, THullCommitFinished::CommitReplSst, NKikimrServices::TActivity::BS_ASYNC_REPLSST_COMMITTER>
     {
-        using TBase = TBaseHullDbCommitter<TKey, TMemRec, THullCommitFinished::CommitReplSst,  NKikimrServices::TActivity::BS_ASYNC_REPLSST_COMMITTER>;
-        using TLevelSegment = NKikimr::TLevelSegment<TKey, TMemRec>;
+        using TBase = TBaseHullDbCommitter<TKey, TMemRec, TSstIndex, THullCommitFinished::CommitReplSst,  NKikimrServices::TActivity::BS_ASYNC_REPLSST_COMMITTER>;
+        using TLevelSegment = NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>;
 
     public:
         TAsyncReplSstCommitter(
@@ -466,12 +466,12 @@ namespace NKikimr {
     // TAsyncSyncSstCommitter
     ////////////////////////////////////////////////////////////////////////////////
 
-    template<typename TKey, typename TMemRec>
+    template<typename TKey, typename TMemRec, typename TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
     class TAsyncSyncSstCommitter
-        : public TBaseHullDbCommitter<TKey, TMemRec, THullCommitFinished::CommitSyncSst, NKikimrServices::TActivity::BS_ASYNC_SYNC_SST_COMMITTER>
+        : public TBaseHullDbCommitter<TKey, TMemRec, TSstIndex, THullCommitFinished::CommitSyncSst, NKikimrServices::TActivity::BS_ASYNC_SYNC_SST_COMMITTER>
     {
-        using TBase = TBaseHullDbCommitter<TKey, TMemRec, THullCommitFinished::CommitSyncSst,  NKikimrServices::TActivity::BS_ASYNC_SYNC_SST_COMMITTER>;
-        using TLevelSegment = NKikimr::TLevelSegment<TKey, TMemRec>;
+        using TBase = TBaseHullDbCommitter<TKey, TMemRec, TSstIndex, THullCommitFinished::CommitSyncSst,  NKikimrServices::TActivity::BS_ASYNC_SYNC_SST_COMMITTER>;
+        using TLevelSegment = NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>;
 
     public:
         TAsyncSyncSstCommitter(

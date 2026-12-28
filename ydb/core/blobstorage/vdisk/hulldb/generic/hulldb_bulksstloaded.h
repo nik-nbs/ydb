@@ -5,10 +5,13 @@
 
 namespace NKikimr {
 
-    struct TEvBulkSstsLoaded : public TEventLocal<TEvBulkSstsLoaded, TEvBlobStorage::EvBulkSstsLoaded> {
-        TVector<TIntrusivePtr<TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>>> Segments;
+    template <class TSstIndex>
+    struct TEvBulkSstsLoaded : public TEventLocal<TEvBulkSstsLoaded<TSstIndex>, TEvBlobStorage::EvBulkSstsLoaded> {
+        using TSegmentPtr = TIntrusivePtr<TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>>;
 
-        TEvBulkSstsLoaded(TVector<TIntrusivePtr<TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>>>&& segments)
+        TVector<TSegmentPtr> Segments;
+
+        TEvBulkSstsLoaded(TVector<TSegmentPtr>&& segments)
             : Segments(std::move(segments))
         {}
     };

@@ -6,12 +6,12 @@
 
 namespace NKikimr::NHullComp {
 
-    template<typename TKey, typename TMemRec>
+    template<typename TKey, typename TMemRec, typename TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
     class TStrategyExplicit {
-        using TLevelIndexSnapshot = NKikimr::TLevelIndexSnapshot<TKey, TMemRec>;
-        using TLevelSegment = NKikimr::TLevelSegment<TKey, TMemRec>;
-        using TTask = NHullComp::TTask<TKey, TMemRec>;
-        using TUtils = NHullComp::TUtils<TKey, TMemRec>;
+        using TLevelIndexSnapshot = NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>;
+        using TLevelSegment = NKikimr::TLevelSegment<TKey, TMemRec, TSstIndex>;
+        using TTask = NHullComp::TTask<TKey, TMemRec, TSstIndex>;
+        using TUtils = NHullComp::TUtils<TKey, TMemRec, TSstIndex>;
         using TLevelSstPtr = typename TLevelSegment::TLevelSstPtr;
 
         TIntrusivePtr<THullCtx> HullCtx;
@@ -54,7 +54,7 @@ namespace NKikimr::NHullComp {
             bool trimmed = false;
 
             auto& slice = LevelSnap.SliceSnap;
-            typename TLevelSliceSnapshot<TKey, TMemRec>::TSstIterator iter(&slice);
+            typename TLevelSliceSnapshot<TKey, TMemRec, TSstIndex>::TSstIterator iter(&slice);
             for (iter.SeekToFirst(); iter.Valid(); iter.Next()) {
                 CheckCompactionYield(Yield);
                 const ui32 level = iter.Get().Level;

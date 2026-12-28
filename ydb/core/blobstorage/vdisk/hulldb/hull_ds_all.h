@@ -16,18 +16,21 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // Sst (string sorted table) types for LogoBlobs, Blocks, Barriers
     ////////////////////////////////////////////////////////////////////////////
-    using TLogoBlobsSst = TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob>;
+    template <class TSstIndex>
+    using TLogoBlobsSst = TLevelSegment<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
     using TBlocksSst = TLevelSegment<TKeyBlock, TMemRecBlock>;
     using TBarriersSst = NBarriers::TBarriersSst;
 
-    using TLogoBlobsSstPtr = TIntrusivePtr<TLogoBlobsSst>;
+    template <class TSstIndex>
+    using TLogoBlobsSstPtr = TIntrusivePtr<TLogoBlobsSst<TSstIndex>>;
     using TBlocksSstPtr = TIntrusivePtr<TBlocksSst>;
     using TBarriersSstPtr = TIntrusivePtr<TBarriersSst>;
 
     ////////////////////////////////////////////////////////////////////////////
     // DS (data structure) types for LogoBlobs, Blocks, Barriers
     ////////////////////////////////////////////////////////////////////////////
-    using TLogoBlobsDs = TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob>;
+    template <class TSstIndex>
+    using TLogoBlobsDs = TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
     using TBlocksDs = TLevelIndex<TKeyBlock, TMemRecBlock>;
     using TBarriersDs = NBarriers::TBarriersDs;
 
@@ -59,13 +62,14 @@ namespace NKikimr {
     // THullDs
     // Union of all data structure types
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     struct THullDs : public TThrRefBase {
         TIntrusivePtr<THullCtx> HullCtx;
-        TIntrusivePtr<TLogoBlobsDs> LogoBlobs;
+        TIntrusivePtr<TLogoBlobsDs<TSstIndex>> LogoBlobs;
         TIntrusivePtr<TBlocksDs> Blocks;
         TIntrusivePtr<TBarriersDs> Barriers;
 
-        THullDs(TIntrusivePtr<THullCtx> hullCtx)
+        explicit THullDs(TIntrusivePtr<THullCtx> hullCtx)
             : HullCtx(std::move(hullCtx))
         {}
 
@@ -85,8 +89,8 @@ namespace NKikimr {
             }
         }
 
-        THullDsSnap GetSnapshot(TActorSystem *as) const {
-            return THullDsSnap {
+        THullDsSnap<TSstIndex> GetSnapshot(TActorSystem *as) const {
+            return THullDsSnap<TSstIndex> {
                 HullCtx,
                 LogoBlobs->GetSnapshot(as),
                 Blocks->GetSnapshot(as),
@@ -94,12 +98,12 @@ namespace NKikimr {
             };
         }
 
-        THullQuerySnap GetQuerySnapshot(TActorSystem* as) const {
+        THullQuerySnap<TSstIndex> GetQuerySnapshot(TActorSystem* as) const {
             return {LogoBlobs->GetSnapshot(as), Barriers->GetMemViewSnapshot()};
         }
 
-        THullDsSnap GetIndexSnapshot() const {
-            return THullDsSnap {
+        THullDsSnap<TSstIndex> GetIndexSnapshot() const {
+            return THullDsSnap<TSstIndex> {
                 HullCtx,
                 LogoBlobs->GetIndexSnapshot(),
                 Blocks->GetIndexSnapshot(),

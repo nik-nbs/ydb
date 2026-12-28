@@ -56,6 +56,7 @@ namespace NKikimr {
     // defragmentation proces.
     // Can defrag manually by receiving TEvBlobStorage::TEvVDefrag message.
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     IActor* CreateDefragActor(
             const std::shared_ptr<TDefragCtx> &dCtx,
             const TIntrusivePtr<TBlobStorageGroupInfo> &info);

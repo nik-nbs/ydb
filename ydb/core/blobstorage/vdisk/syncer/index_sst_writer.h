@@ -6,15 +6,18 @@
 
 namespace NKikimr {
 
+template <class TSstIndex>
 class TIndexSstWriterActor :
-    public TActor<TIndexSstWriterActor>
+    public TActor<TIndexSstWriterActor<TSstIndex>>
 {
+    using TThis = TIndexSstWriterActor<TSstIndex>;
+
     TVDiskContextPtr VCtx;
     TPDiskCtxPtr PDiskCtx;
 
     TActorId SyncerJobActorId;
 
-    TIndexSstWriter<TKeyLogoBlob, TMemRecLogoBlob> LogoBlobWriter;
+    TIndexSstWriter<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex> LogoBlobWriter;
     TIndexSstWriter<TKeyBlock, TMemRecBlock> BlockWriter;
     TIndexSstWriter<TKeyBarrier, TMemRecBarrier> BarrierWriter;
 
@@ -41,7 +44,7 @@ class TIndexSstWriterActor :
                 {"msg", msg->ToString()});
             MsgQueue.pop();
 
-            Send(PDiskCtx->PDiskId, msg.release()); // vdisk quoter?
+            this->Send(PDiskCtx->PDiskId, msg.release()); // vdisk quoter?
             ++WritesInFlight;
         }
 
@@ -63,7 +66,7 @@ class TIndexSstWriterActor :
         YDB_LOG_DEBUG_COMP(BS_SYNCER, VDISKP(VCtx->VDiskLogPrefix, "TIndexSstWriterActor: SendLocalSyncDataResponse"),
             {"marker", "BSFS02"});
 
-        Send(SyncerJobActorId, NActors::NewEvent<TEvLocalSyncDataResult>(
+        this->Send(SyncerJobActorId, NActors::NewEvent<TEvLocalSyncDataResult>(
             NKikimrProto::OK,
             TAppData::TimeProvider->Now(),
             nullptr,
@@ -75,7 +78,7 @@ class TIndexSstWriterActor :
             {"marker", "BSFS03"},
             {"type", (ui64)type});
 
-        Send(PDiskCtx->PDiskId, NActors::NewEvent<NPDisk::TEvChunkReserve>(
+        this->Send(PDiskCtx->PDiskId, NActors::NewEvent<NPDisk::TEvChunkReserve>(
             PDiskCtx->Dsk->Owner,
             PDiskCtx->Dsk->OwnerRound,
             1), 0, (ui64)type);
@@ -84,12 +87,12 @@ class TIndexSstWriterActor :
 
     void Commit() {
         auto commit = [this]<class TWriter>(TWriter& writer) {
-            auto msg = writer.GenerateCommitMessage(SelfId());
+            auto msg = writer.GenerateCommitMessage(this->SelfId());
             if (msg) {
                 YDB_LOG_DEBUG_COMP(BS_SYNCER, VDISKP(VCtx->VDiskLogPrefix, "TIndexSstWriterActor: Send commit"),
                     {"marker", "BSFS05"});
 
-                Send(writer.GetLevelIndexActorId(), msg.release());
+                this->Send(writer.GetLevelIndexActorId(), msg.release());
                 ++CommitsInFlight;
             }
         };
@@ -111,8 +114,8 @@ class TIndexSstWriterActor :
         YDB_LOG_DEBUG_COMP(BS_SYNCER, VDISKP(VCtx->VDiskLogPrefix, "TIndexSstWriterActor: Finish"),
             {"marker", "BSFS06"});
 
-        Send(SyncerJobActorId, NActors::NewEvent<TEvFullSyncFinished>());
-        PassAway();
+        this->Send(SyncerJobActorId, NActors::NewEvent<TEvFullSyncFinished>());
+        this->PassAway();
     }
 
     void Handle(TEvLocalSyncData::TPtr& ev) {
@@ -205,7 +208,7 @@ class TIndexSstWriterActor :
     }
 
     void HandlePoison(TEvents::TEvPoisonPill::TPtr& /*ev*/, const TActorContext &ctx) {
-        Die(ctx);
+        this->Die(ctx);
     }
 
     STRICT_STFUNC(MainFunc,
@@ -227,10 +230,10 @@ public:
     TIndexSstWriterActor(
             TVDiskContextPtr vCtx,
             TPDiskCtxPtr pdiskCtx,
-            TIntrusivePtr<TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob>> levelIndexLogoBlob,
+            TIntrusivePtr<TLevelIndex<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>> levelIndexLogoBlob,
             TIntrusivePtr<TLevelIndex<TKeyBlock, TMemRecBlock>> levelIndexBlock,
             TIntrusivePtr<TLevelIndex<TKeyBarrier, TMemRecBarrier>> levelIndexBarrier)
-        : TActor(&TThis::MainFunc)
+        : TActor<TIndexSstWriterActor<TSstIndex>>(&TIndexSstWriterActor::MainFunc)
         , VCtx(std::move(vCtx))
         , PDiskCtx(std::move(pdiskCtx))
         , LogoBlobWriter(VCtx, PDiskCtx, levelIndexLogoBlob, MsgQueue)

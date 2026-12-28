@@ -5,7 +5,8 @@
 
 namespace NKikimr {
 
-    class TScrubCoroImpl::THugeBlobMerger {
+    template <class TSstIndex>
+    class TScrubCoroImpl<TSstIndex>::THugeBlobMerger {
         const TString& LogPrefix;
         NMatrix::TVectorType Local;
         NMatrix::TVectorType ReadableLocal;
@@ -89,7 +90,8 @@ namespace NKikimr {
         }
     };
 
-    class TScrubCoroImpl::THugeBlobAndIndexMerger {
+    template <class TSstIndex>
+    class TScrubCoroImpl<TSstIndex>::THugeBlobAndIndexMerger {
     private:
         THugeBlobMerger HugeBlobMerger;
         TIndexRecordMerger IndexMerger;

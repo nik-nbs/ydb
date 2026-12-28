@@ -9,11 +9,11 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelIndexDumpActor
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TLevelIndexDumpActor : public TActorBootstrapped<TLevelIndexDumpActor<TKey, TMemRec>> {
-        using TThis = ::NKikimr::TLevelIndexDumpActor<TKey, TMemRec>;
-        using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec>;
-        using TDumper = TDbDumper<TKey, TMemRec>;
+    template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
+    class TLevelIndexDumpActor : public TActorBootstrapped<TLevelIndexDumpActor<TKey, TMemRec, TSstIndex>> {
+        using TThis = ::NKikimr::TLevelIndexDumpActor<TKey, TMemRec, TSstIndex>;
+        using TLevelIndexSnapshot = ::NKikimr::TLevelIndexSnapshot<TKey, TMemRec, TSstIndex>;
+        using TDumper = TDbDumper<TKey, TMemRec, TSstIndex>;
         using TConstraint = typename TDumper::TConstraint;
         friend class TActorBootstrapped<TThis>;
 

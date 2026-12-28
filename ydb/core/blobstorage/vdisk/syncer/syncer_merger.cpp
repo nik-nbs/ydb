@@ -5,6 +5,7 @@
 
 #include <ydb/core/blobstorage/vdisk/hulldb/base/hullds_heap_it.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/generic/blobstorage_hullwriteindexsst.h>
+#include <ydb/core/blobstorage/vdisk/hulldb/generic/hullds_sst_index_forms.h>
 #include <ydb/core/blobstorage/vdisk/hulldb/fresh/fresh_appendix.h>
 #include <ydb/core/blobstorage/vdisk/synclog/blobstorage_synclogmsgreader.h>
 #include <ydb/library/actors/core/actor.h>
@@ -49,14 +50,14 @@ struct TMergeBufferIterator {
     }
 };
 
-template <class TKey, class TMemRec>
+template <class TKey, class TMemRec, class TSstIndex = TDefaultSstIndex<TKey, TMemRec>>
 class TIndexMerger {
-    using TEvAddFullSyncSsts = TEvAddFullSyncSsts<TKey, TMemRec>;
+    using TEvAddFullSyncSsts = TEvAddFullSyncSsts<TKey, TMemRec, TSstIndex>;
 
     TVDiskContextPtr VCtx;
 
     TIndexRecordMerger<TKey, TMemRec> RecordMerger;
-    TIndexSstWriter<TKey, TMemRec> SstWriter;
+    TIndexSstWriter<TKey, TMemRec, TSstIndex> SstWriter;
 
     std::unordered_map<TVDiskID, TMergeBuffer<TKey, TMemRec>> Buffers;
     size_t WaitingForData;
@@ -75,7 +76,7 @@ public:
             TVDiskContextPtr vCtx,
             TPDiskCtxPtr pDiskCtx,
             const std::unordered_map<TVDiskID, TPeerSyncState>& syncStates,
-            TIntrusivePtr<TLevelIndex<TKey, TMemRec>> levelIndex,
+            TIntrusivePtr<TLevelIndex<TKey, TMemRec, TSstIndex>> levelIndex,
             TQueue<std::unique_ptr<NPDisk::TEvChunkWrite>>& msgQueue)
         : VCtx(vCtx)
         , RecordMerger(VCtx->Top->GType)
@@ -159,7 +160,10 @@ public:
     }
 };
 
-class TIndexMergerActor : public TActorBootstrapped<TIndexMergerActor> {
+template <class TSstIndex>
+class TIndexMergerActor : public TActorBootstrapped<TIndexMergerActor<TSstIndex>> {
+    using TThis = TIndexMergerActor<TSstIndex>;
+
     using TSyncStatusVal = NKikimrVDiskData::TSyncerVDiskEntry;
     using ESyncStatus = TSyncStatusVal::ESyncStatus;
 
@@ -184,7 +188,7 @@ class TIndexMergerActor : public TActorBootstrapped<TIndexMergerActor> {
 
     ui64 BytesReceived = 0;
 
-    TIndexMerger<TKeyLogoBlob, TMemRecLogoBlob> LogoBlobMerger;
+    TIndexMerger<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex> LogoBlobMerger;
     TIndexMerger<TKeyBlock, TMemRecBlock> BlockMerger;
     TIndexMerger<TKeyBarrier, TMemRecBarrier> BarrierMerger;
 
@@ -210,7 +214,7 @@ class TIndexMergerActor : public TActorBootstrapped<TIndexMergerActor> {
                 {"msg", msg->ToString()});
             MsgQueue.pop();
 
-            Send(PDiskCtx->PDiskId, msg.release());
+            this->Send(PDiskCtx->PDiskId, msg.release());
             ++WritesInFlight;
         }
 
@@ -231,7 +235,7 @@ class TIndexMergerActor : public TActorBootstrapped<TIndexMergerActor> {
             {"marker", "BSFS03"},
             {"type", (ui64)type});
 
-        Send(PDiskCtx->PDiskId, NActors::NewEvent<NPDisk::TEvChunkReserve>(
+        this->Send(PDiskCtx->PDiskId, NActors::NewEvent<NPDisk::TEvChunkReserve>(
             PDiskCtx->Dsk->Owner,
             PDiskCtx->Dsk->OwnerRound,
             1), 0, (ui64)type);
@@ -261,16 +265,16 @@ class TIndexMergerActor : public TActorBootstrapped<TIndexMergerActor> {
             {"marker", "BSFS30"},
             {"VDiskId", vDiskId});
 
-        Send(sync.ActorId, msg.release());
+        this->Send(sync.ActorId, msg.release());
     }
 
     void Commit() {
         InCommit = true;
 
         auto commit = [this]<class TMerger>(TMerger& merger) {
-            auto msg = merger.GenerateCommitMessage(SelfId());
+            auto msg = merger.GenerateCommitMessage(this->SelfId());
             if (msg) {
-                Send(merger.GetLevelIndexActorId(), msg.release());
+                this->Send(merger.GetLevelIndexActorId(), msg.release());
                 ++CommitsInFlight;
             }
         };
@@ -342,7 +346,7 @@ class TIndexMergerActor : public TActorBootstrapped<TIndexMergerActor> {
         BlockMerger.EndOfStream(vdiskId);
         BarrierMerger.EndOfStream(vdiskId);
 
-        Send(SchedulerActorId, NActors::NewEvent<TEvSyncerFullSyncDiskCancelled>(vdiskId, sync.Current));
+        this->Send(SchedulerActorId, NActors::NewEvent<TEvSyncerFullSyncDiskCancelled>(vdiskId, sync.Current));
 
         Progress();
     }
@@ -359,9 +363,9 @@ class TIndexMergerActor : public TActorBootstrapped<TIndexMergerActor> {
         YDB_LOG_DEBUG(VDISKP(VCtx->VDiskLogPrefix, "TIndexMergerActor: NotifySchedulerAndDie"),
             {"marker", "BSFS28"});
 
-        Send(SchedulerActorId, msg.release());
-        Send(SyncerCtx->SkeletonId, NActors::NewEvent<TEvents::TEvGone>());
-        PassAway();
+        this->Send(SchedulerActorId, msg.release());
+        this->Send(SyncerCtx->SkeletonId, NActors::NewEvent<TEvents::TEvGone>());
+        this->PassAway();
     }
 
     bool CheckFragmentFormat(const TString& data) {
@@ -580,7 +584,7 @@ class TIndexMergerActor : public TActorBootstrapped<TIndexMergerActor> {
     }
 
     void HandlePoison(TEvents::TEvPoisonPill::TPtr& , const TActorContext &ctx) {
-        Die(ctx);
+        this->Die(ctx);
     }
 
     STRICT_STFUNC(MainFunc,
@@ -601,7 +605,7 @@ public:
     TIndexMergerActor(
             const TActorId& schedulerActorId,
             const TEvStartIndexMerger& request,
-            const THullDs& hullDs)
+            const THullDs<TSstIndex>& hullDs)
         : SyncerCtx(request.SyncerCtx)
         , VCtx(SyncerCtx->VCtx)
         , PDiskCtx(SyncerCtx->PDiskCtx)
@@ -626,17 +630,24 @@ public:
     }
 
     void Bootstrap() {
-        Become(&TIndexMergerActor::MainFunc);
+        this->Become(&TIndexMergerActor::MainFunc);
         Progress();
     }
 };
 
+template <class TSstIndex>
 IActor* CreateIndexMergerActor(
         const TActorId& schedulerActorId,
         const TEvStartIndexMerger& request,
-        const THullDs& hullDs)
+        const THullDs<TSstIndex>& hullDs)
 {
-    return new TIndexMergerActor(schedulerActorId, request, hullDs);
+    return new TIndexMergerActor<TSstIndex>(schedulerActorId, request, hullDs);
 }
+
+#define INSTANTIATE(TSstIndex) \
+    template IActor* CreateIndexMergerActor<TSstIndex>(const TActorId&, const TEvStartIndexMerger&, \
+        const THullDs<TSstIndex>&);
+VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // namespace NKikimr::NSyncer

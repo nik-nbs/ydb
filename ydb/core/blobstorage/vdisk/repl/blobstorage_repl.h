@@ -272,7 +272,8 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // REPL ACTOR CREATOR
     ////////////////////////////////////////////////////////////////////////////
-    IActor* CreateReplActor(std::shared_ptr<TReplCtx> &replCtx);
+    template <class TSstIndex>
+    IActor* CreateReplActor(std::shared_ptr<TReplCtx> &replCtx, TIntrusivePtr<THullDs<TSstIndex>> hullDs);
 
     IActor *CreateReplMonRequestHandler(TActorId skeletonId, TVDiskIdShort vdiskId,
         std::shared_ptr<TBlobStorageGroupInfo::TTopology> topology, NMon::TEvHttpInfo::TPtr ev);

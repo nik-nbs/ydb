@@ -6,7 +6,8 @@
 
 namespace NKikimr {
 
-    void TScrubCoroImpl::DropGarbageBlob(const TLogoBlobID& fullId) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::DropGarbageBlob(const TLogoBlobID& fullId) {
         Y_VERIFY_S(!fullId.PartId(), LogPrefix);
         if (const auto it = UnreadableBlobs.find(fullId); it != UnreadableBlobs.end()) {
             YDB_LOG_NOTICE_CTX(GetActorContext(), VDISKP(LogPrefix, "dropped garbage unreadable blob"),
@@ -18,14 +19,16 @@ namespace NKikimr {
         }
     }
 
-    void TScrubCoroImpl::AddUnreadableParts(const TLogoBlobID& fullId, NMatrix::TVectorType corrupted, TDiskPart corruptedPart) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::AddUnreadableParts(const TLogoBlobID& fullId, NMatrix::TVectorType corrupted, TDiskPart corruptedPart) {
         if (const auto it = UnreadableBlobs.find(fullId); it != UnreadableBlobs.end()) {
             corrupted |= it->second.UnreadableParts;
         }
         UpdateUnreadableParts(fullId, corrupted, corruptedPart);
     }
 
-    void TScrubCoroImpl::UpdateUnreadableParts(const TLogoBlobID& fullId, NMatrix::TVectorType corrupted, TDiskPart corruptedPart) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::UpdateUnreadableParts(const TLogoBlobID& fullId, NMatrix::TVectorType corrupted, TDiskPart corruptedPart) {
         Y_VERIFY_S(!fullId.PartId(), LogPrefix);
         const auto it = UnreadableBlobs.find(fullId);
 
@@ -63,7 +66,8 @@ namespace NKikimr {
         }
     }
 
-    void TScrubCoroImpl::UpdateReadableParts(const TLogoBlobID& fullId, NMatrix::TVectorType readable) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::UpdateReadableParts(const TLogoBlobID& fullId, NMatrix::TVectorType readable) {
         Y_VERIFY_S(!fullId.PartId(), LogPrefix);
         if (const auto it = UnreadableBlobs.find(fullId); it != UnreadableBlobs.end()) {
             YDB_LOG_NOTICE_CTX(GetActorContext(), VDISKP(LogPrefix, "read parts of previously unreadable blob"),
@@ -78,7 +82,8 @@ namespace NKikimr {
         }
     }
 
-    ui64 TScrubCoroImpl::GenerateRestoreCorruptedBlobQuery() {
+    template <class TSstIndex>
+    ui64 TScrubCoroImpl<TSstIndex>::GenerateRestoreCorruptedBlobQuery() {
         const TInstant now = TActorCoroImpl::Now();
         std::vector<TEvRestoreCorruptedBlob::TItem> items;
 
@@ -108,7 +113,8 @@ namespace NKikimr {
         }
     }
 
-    void TScrubCoroImpl::Handle(TEvRestoreCorruptedBlobResult::TPtr ev) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::Handle(TEvRestoreCorruptedBlobResult::TPtr ev) {
         const TInstant now = TActorCoroImpl::Now();
 
         for (const auto& item : ev->Get()->Items) {
@@ -162,14 +168,16 @@ namespace NKikimr {
         LastReceivedRestoreCookie = Max(LastReceivedRestoreCookie, ev->Cookie);
     }
 
-    void TScrubCoroImpl::Handle(TEvNonrestoredCorruptedBlobNotify::TPtr ev) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::Handle(TEvNonrestoredCorruptedBlobNotify::TPtr ev) {
         for (const auto& item : ev->Get()->Items) {
             AddUnreadableParts(item.BlobId, item.UnreadableParts, item.CorruptedPart);
         }
         GenerateRestoreCorruptedBlobQuery();
     }
 
-    void TScrubCoroImpl::Handle(TEvTakeHullSnapshotResult::TPtr ev) {
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::Handle(typename TEvTakeHullSnapshotResult<TSstIndex>::TPtr ev) {
         Y_VERIFY_S(GenerateRestoreCorruptedBlobQueryScheduled, LogPrefix);
         GenerateRestoreCorruptedBlobQueryScheduled = false;
 
@@ -180,8 +188,9 @@ namespace NKikimr {
         GenerateRestoreCorruptedBlobQuery();
     }
 
-    void TScrubCoroImpl::FilterUnreadableBlobs(THullDsSnap& snap, TBarriersSnapshot::TBarriersEssence& barriers) {
-        TLevelIndexSnapshot::TForwardIterator iter(snap.HullCtx, &snap.LogoBlobsSnap);
+    template <class TSstIndex>
+    void TScrubCoroImpl<TSstIndex>::FilterUnreadableBlobs(THullDsSnap<TSstIndex>& snap, TBarriersSnapshot::TBarriersEssence& barriers) {
+        typename TLevelIndexSnapshot::TForwardIterator iter(snap.HullCtx, &snap.LogoBlobsSnap);
         TIndexRecordMerger merger(Info->Type);
 
         for (auto it = UnreadableBlobs.begin(); it != UnreadableBlobs.end(); ) {
@@ -201,5 +210,18 @@ namespace NKikimr {
             }
         }
     }
+
+#define INSTANTIATE(TSstIndex) \
+    template void TScrubCoroImpl<TSstIndex>::DropGarbageBlob(const TLogoBlobID& fullId); \
+    template void TScrubCoroImpl<TSstIndex>::AddUnreadableParts(const TLogoBlobID& fullId, NMatrix::TVectorType corrupted, TDiskPart corruptedPart); \
+    template void TScrubCoroImpl<TSstIndex>::UpdateUnreadableParts(const TLogoBlobID& fullId, NMatrix::TVectorType corrupted, TDiskPart corruptedPart); \
+    template void TScrubCoroImpl<TSstIndex>::UpdateReadableParts(const TLogoBlobID& fullId, NMatrix::TVectorType readable); \
+    template ui64 TScrubCoroImpl<TSstIndex>::GenerateRestoreCorruptedBlobQuery(); \
+    template void TScrubCoroImpl<TSstIndex>::Handle(TEvRestoreCorruptedBlobResult::TPtr ev); \
+    template void TScrubCoroImpl<TSstIndex>::Handle(TEvNonrestoredCorruptedBlobNotify::TPtr ev); \
+    template void TScrubCoroImpl<TSstIndex>::Handle(typename TEvTakeHullSnapshotResult<TSstIndex>::TPtr ev); \
+    template void TScrubCoroImpl<TSstIndex>::FilterUnreadableBlobs(THullDsSnap<TSstIndex>& snap, TBarriersSnapshot::TBarriersEssence& barriers);
+    VDISK_FOR_EACH_LOGOBLOB_SST_INDEX_FORM(INSTANTIATE)
+#undef INSTANTIATE
 
 } // NKikimr

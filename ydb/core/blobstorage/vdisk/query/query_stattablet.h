@@ -5,13 +5,15 @@
 
 namespace NKikimr {
 
+    template <class TSstIndex>
     struct THullDs;
 
     ////////////////////////////////////////////////////////////////////////////
     // CreateTabletStatActor
     // Report all this VDisk knows about the requested Tablet
     ////////////////////////////////////////////////////////////////////////////
-    IActor *CreateTabletStatActor(const THullDs &hullDs,
+    template <class TSstIndex>
+    IActor *CreateTabletStatActor(const THullDs<TSstIndex> &hullDs,
                                   const TActorId &parentId,
                                   TEvBlobStorage::TEvVDbStat::TPtr &ev,
                                   std::unique_ptr<TEvBlobStorage::TEvVDbStatResult> result);

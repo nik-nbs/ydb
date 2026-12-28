@@ -10,13 +10,17 @@ namespace NKikimr {
 
     ////////////////////////////////////////////////////////////////////////////
     // Snapshots for DS (data structures) types for LogoBlobs, Blocks, Barriers
+    //
+    // TSstIndex is the in-memory LogoBlob SST index form the VDisk is instantiated with (hullds_fwd.h)
     ////////////////////////////////////////////////////////////////////////////
-    using TLogoBlobsSnapshot = TLevelIndexSnapshot<TKeyLogoBlob, TMemRecLogoBlob>;
+    template <class TSstIndex>
+    using TLogoBlobsSnapshot = TLevelIndexSnapshot<TKeyLogoBlob, TMemRecLogoBlob, TSstIndex>;
     using TBlocksSnapshot = TLevelIndexSnapshot<TKeyBlock, TMemRecBlock>;
     using TBarriersSnapshot = NBarriers::TBarriersDsSnapshot;
 
+    template <class TSstIndex>
     struct THullQuerySnap {
-        TLogoBlobsSnapshot LogoBlobsSnap;
+        TLogoBlobsSnapshot<TSstIndex> LogoBlobsSnap;
         NBarriers::TMemViewSnap BarriersMemViewSnap;
     };
 
@@ -24,9 +28,10 @@ namespace NKikimr {
     // THullDsSnap
     // Union of all data structure snapshots
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     struct THullDsSnap {
         TIntrusivePtr<THullCtx> HullCtx;
-        TLogoBlobsSnapshot LogoBlobsSnap;
+        TLogoBlobsSnapshot<TSstIndex> LogoBlobsSnap;
         TBlocksSnapshot BlocksSnap;
         TBarriersSnapshot BarriersSnap;
     };

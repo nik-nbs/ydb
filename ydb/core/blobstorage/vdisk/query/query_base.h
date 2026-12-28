@@ -13,11 +13,12 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelIndexQueryBase
     ////////////////////////////////////////////////////////////////////////////
+    template <class TSstIndex>
     class TLevelIndexQueryBase {
     protected:
         std::shared_ptr<TQueryCtx> QueryCtx;
         const TActorId ParentId;
-        TLogoBlobsSnapshot LogoBlobsSnapshot;
+        TLogoBlobsSnapshot<TSstIndex> LogoBlobsSnapshot;
         NBarriers::TMemViewSnap BarriersMemViewSnap;
         TIntrusivePtr<NGcOpt::TBarriersEssence> BarriersEssence;
         TReadBatcherCtxPtr BatcherCtx;
@@ -32,7 +33,7 @@ namespace NKikimr {
         TLevelIndexQueryBase(
                 std::shared_ptr<TQueryCtx> &queryCtx,
                 const TActorId &parentId,
-                THullQuerySnap &&querySnap,
+                THullQuerySnap<TSstIndex> &&querySnap,
                 TEvBlobStorage::TEvVGet::TPtr &ev,
                 std::unique_ptr<TEvBlobStorage::TEvVGetResult> result,
                 TActorId replSchedulerId,

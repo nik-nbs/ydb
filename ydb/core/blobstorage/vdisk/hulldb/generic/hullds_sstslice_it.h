@@ -10,8 +10,8 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelSlice::TSortedLevelsIter
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TLevelSlice<TKey, TMemRec>::TSortedLevelsIter {
+    template <class TKey, class TMemRec, class TSstIndex>
+    class TLevelSlice<TKey, TMemRec, TSstIndex>::TSortedLevelsIter {
         using TLevelsXIterator = typename TSortedLevels::const_iterator;
 
         const TSortedLevels *Levels = nullptr;
@@ -71,8 +71,8 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelSlice::TSortedLevelsSSTIter
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TLevelSlice<TKey, TMemRec>::TSortedLevelsSSTIter {
+    template <class TKey, class TMemRec, class TSstIndex>
+    class TLevelSlice<TKey, TMemRec, TSstIndex>::TSortedLevelsSSTIter {
         typedef typename TSortedLevels::const_iterator TLevelsXIterator;
         typedef typename TOrderedLevelSegments::TSstIterator TOrderedLevelSegmentsSstIterator;
 
@@ -132,11 +132,11 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelSlice::TSstIterator
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TLevelSlice<TKey, TMemRec>::TSstIterator {
-        typedef ::NKikimr::TLevelSlice<TKey, TMemRec> TLevelSlice;
+    template <class TKey, class TMemRec, class TSstIndex>
+    class TLevelSlice<TKey, TMemRec, TSstIndex>::TSstIterator {
+        typedef ::NKikimr::TLevelSlice<TKey, TMemRec, TSstIndex> TLevelSlice;
 
-        typename ::NKikimr::TUnorderedLevelSegments<TKey, TMemRec>::TSstIterator Level0It;
+        typename ::NKikimr::TUnorderedLevelSegments<TKey, TMemRec, TSstIndex>::TSstIterator Level0It;
         typename TLevelSlice::TSortedLevelsSSTIter SortedLevelsIt;
 
     public:
@@ -175,10 +175,10 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelSliceSnapshot::TSortedLevelsIter
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TLevelSliceSnapshot<TKey, TMemRec>::TSortedLevelsIter : public ::NKikimr::TLevelSlice<TKey, TMemRec>::TSortedLevelsIter {
-        typedef ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec> TLevelSliceSnapshot;
-        typedef typename ::NKikimr::TLevelSlice<TKey, TMemRec>::TSortedLevelsIter TBase;
+    template <class TKey, class TMemRec, class TSstIndex>
+    class TLevelSliceSnapshot<TKey, TMemRec, TSstIndex>::TSortedLevelsIter : public ::NKikimr::TLevelSlice<TKey, TMemRec, TSstIndex>::TSortedLevelsIter {
+        typedef ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec, TSstIndex> TLevelSliceSnapshot;
+        typedef typename ::NKikimr::TLevelSlice<TKey, TMemRec, TSstIndex>::TSortedLevelsIter TBase;
 
     public:
         TSortedLevelsIter(const TLevelSliceSnapshot *snap)
@@ -190,10 +190,10 @@ namespace NKikimr {
     ////////////////////////////////////////////////////////////////////////////
     // TLevelSliceSnapshot::TSstIterator
     ////////////////////////////////////////////////////////////////////////////
-    template <class TKey, class TMemRec>
-    class TLevelSliceSnapshot<TKey, TMemRec>::TSstIterator : public ::NKikimr::TLevelSlice<TKey, TMemRec>::TSstIterator {
-        typedef ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec> TLevelSliceSnapshot;
-        typedef typename ::NKikimr::TLevelSlice<TKey, TMemRec>::TSstIterator TBase;
+    template <class TKey, class TMemRec, class TSstIndex>
+    class TLevelSliceSnapshot<TKey, TMemRec, TSstIndex>::TSstIterator : public ::NKikimr::TLevelSlice<TKey, TMemRec, TSstIndex>::TSstIterator {
+        typedef ::NKikimr::TLevelSliceSnapshot<TKey, TMemRec, TSstIndex> TLevelSliceSnapshot;
+        typedef typename ::NKikimr::TLevelSlice<TKey, TMemRec, TSstIndex>::TSstIterator TBase;
 
     public:
         TSstIterator(const TLevelSliceSnapshot *snap)
@@ -202,10 +202,10 @@ namespace NKikimr {
     };
 
 
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex>
     template <bool Forward>
-    class TLevelSlice<TKey, TMemRec>::TIterator
-        : public THeapIterator<TKey, Forward, typename NKikimr::TOrderedLevelSegments<TKey, TMemRec>::TReadIterator>
+    class TLevelSlice<TKey, TMemRec, TSstIndex>::TIterator
+        : public THeapIterator<TKey, Forward, typename NKikimr::TOrderedLevelSegments<TKey, TMemRec, TSstIndex>::TReadIterator>
     {
     public:
         TIterator(const THullCtxPtr& hullCtx, const TVector<TIntrusivePtr<TOrderedLevelSegments>>& segments) {
@@ -217,10 +217,10 @@ namespace NKikimr {
         }
     };
 
-    template <class TKey, class TMemRec>
+    template <class TKey, class TMemRec, class TSstIndex>
     template <class THeap>
-    void TLevelSliceSnapshot<TKey, TMemRec>::AddToHeap(const THullCtxPtr& hullCtx, THeap& heap) const {
-        using TOrdered = TOrderedLevelSegments<TKey, TMemRec>;
+    void TLevelSliceSnapshot<TKey, TMemRec, TSstIndex>::AddToHeap(const THullCtxPtr& hullCtx, THeap& heap) const {
+        using TOrdered = TOrderedLevelSegments<TKey, TMemRec, TSstIndex>;
         auto it = GetLevel0SstIterator();
         for (it.SeekToFirst(); it.Valid(); it.Next()) {
             heap.Add(TReadIterator(hullCtx, MakeIntrusive<TOrdered>(it.Get())));
