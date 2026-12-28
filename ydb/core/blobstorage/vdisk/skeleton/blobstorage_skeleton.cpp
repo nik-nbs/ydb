@@ -52,6 +52,7 @@
 #include <ydb/core/blobstorage/vdisk/syncer/blobstorage_syncer_localwriter.h>
 #include <ydb/core/blobstorage/vdisk/syncer/blobstorage_syncer.h>
 #include <ydb/core/blobstorage/vdisk/syncer/syncer_merger.h>
+#include <ydb/core/blobstorage/vdisk/anubis_osiris/blobstorage_anubisfinder.h>
 #include <ydb/core/blobstorage/vdisk/anubis_osiris/blobstorage_anubisrunner.h>
 #include <ydb/core/blobstorage/vdisk/synclog/blobstorage_synclog.h>
 #include <ydb/core/blobstorage/vdisk/synclog/blobstorage_synclogrecovery.h>
@@ -2369,6 +2370,12 @@ namespace NKikimr {
             ctx.Send(ev->Sender, NActors::NewEvent<TEvTakeHullSnapshotResult>(std::move(fullSnap)));
         }
 
+        void Handle(TEvFindAnubisCandidates::TPtr &ev, const TActorContext &ctx) {
+            auto snap = Hull->GetIndexSnapshot();
+            RunInBatchPool(ctx, CreateAnubisCandidatesFinder(HullCtx, ev->Sender, ev->Get()->Pos,
+                std::move(snap.LogoBlobsSnap), std::move(snap.BarriersSnap)));
+        }
+
         void Handle(NSyncer::TEvStartIndexMerger::TPtr &ev, const TActorContext &ctx) {
             const TActorId aid = ctx.Register(NSyncer::CreateIndexMergerActor(ev->Sender, *ev->Get(), *Hull->GetHullDs()));
             ActiveActors.Insert(aid, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
@@ -3947,6 +3954,7 @@ namespace NKikimr {
             CFunc(TEvBlobStorage::EvKickEmergencyPutQueue, KickEmergencyPutQueue)
             CFunc(TEvBlobStorage::EvWakeupEmergencyPutQueue, WakeupEmergencyPutQueue)
             HFunc(TEvTakeHullSnapshot, Handle)
+            HFunc(TEvFindAnubisCandidates, Handle)
             HFunc(NSyncer::TEvStartIndexMerger, Handle)
             HFunc(NMon::TEvHttpInfo, Handle)
             HFunc(TEvVDiskStatRequest, Handle)
@@ -4040,6 +4048,7 @@ namespace NKikimr {
             HFunc(TEvBlobStorage::TEvVTakeSnapshot, Handle)
             HFunc(TEvBlobStorage::TEvVReleaseSnapshot, Handle)
             HFunc(TEvTakeHullSnapshot, Handle)
+            HFunc(TEvFindAnubisCandidates, Handle)
             HFunc(NSyncer::TEvStartIndexMerger, Handle)
             HFunc(NMon::TEvHttpInfo, Handle)
             HFunc(TEvVDiskStatRequest, Handle)

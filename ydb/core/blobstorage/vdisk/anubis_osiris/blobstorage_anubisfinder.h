@@ -63,6 +63,21 @@ namespace NKikimr {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    // TEvFindAnubisCandidates
+    // Anubis asks the skeleton to search the Hull Database for candidates, starting
+    // from Pos. The answer is TEvAnubisCandidates.
+    ////////////////////////////////////////////////////////////////////////////
+    struct TEvFindAnubisCandidates :
+        public TEventLocal<TEvFindAnubisCandidates, TEvBlobStorage::EvFindAnubisCandidates>
+    {
+        const TLogoBlobID Pos;
+
+        explicit TEvFindAnubisCandidates(const TLogoBlobID &pos)
+            : Pos(pos)
+        {}
+    };
+
+    ////////////////////////////////////////////////////////////////////////////
     // TEvAnubisCandidates
     ////////////////////////////////////////////////////////////////////////////
     struct TEvAnubisCandidates :

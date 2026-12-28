@@ -736,6 +736,7 @@ struct TEvBlobStorage {
         EvUpdateReplTokenPriority,
         EvYieldReplToken,
         EvStartIndexMerger,
+        EvFindAnubisCandidates,
 
         EvEnd
     };

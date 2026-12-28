@@ -7,7 +7,6 @@
 #include <ydb/core/blobstorage/groupinfo/blobstorage_groupinfo_iter.h>
 #include <ydb/core/blobstorage/groupinfo/blobstorage_groupinfo_sets.h>
 #include <ydb/core/blobstorage/base/vdisk_sync_common.h>
-#include <ydb/core/blobstorage/vdisk/skeleton/blobstorage_takedbsnap.h>
 
 #define YDB_LOG_THIS_FILE_COMPONENT BS_SYNCER
 
@@ -35,12 +34,9 @@ namespace NKikimr {
 
         TIntrusivePtr<THullCtx> HullCtx;
         TQueueActorMapPtr QueueActorMapPtr;
-        TActiveActors ActiveActors;
         const TActorId ParentId;
         const TActorId SkeletonId;
         TLogoBlobID Pos; // start position
-        TLogoBlobsSnapshot LogoBlobsSnap;
-        TBarriersSnapshot BarriersSnap;
         TResult Result;
         ui32 MessagesSentToPeers = 0;
 
@@ -56,11 +52,8 @@ namespace NKikimr {
         // BOOTSTRAP
         ////////////////////////////////////////////////////////////////////////
         void Bootstrap(const TActorContext &ctx) {
-            // prepare a list of candidates
-            std::unique_ptr<IActor> finder(CreateAnubisCandidatesFinder(HullCtx, ctx.SelfID, Pos, std::move(LogoBlobsSnap),
-                    std::move(BarriersSnap)));
-            TActorId aid = RunInBatchPool(ctx, finder.release());
-            ActiveActors.Insert(aid, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
+            // get a list of candidates from Skeleton
+            ctx.Send(SkeletonId, NActors::NewEvent<TEvFindAnubisCandidates>(Pos));
             Become(&TThis::WaitForCandidatesStateFunc);
         }
 
@@ -70,12 +63,10 @@ namespace NKikimr {
         STRICT_STFUNC(WaitForCandidatesStateFunc,
                       HFunc(TEvAnubisCandidates, Handle)
                       HFunc(NMon::TEvHttpInfo, Handle)
-                      HFunc(TEvents::TEvGone, Handle)
                       HFunc(TEvents::TEvPoisonPill, HandlePoison)
                       )
 
         void Handle(TEvAnubisCandidates::TPtr &ev, const TActorContext &ctx) {
-            ActiveActors.Erase(ev->Sender);
             bool finished = ev->Get()->Candidates.Finished();
             Result = TResult(finished, ev->Get()->Candidates.Pos);
 
@@ -118,7 +109,6 @@ namespace NKikimr {
         STRICT_STFUNC(WaitPeersReply,
                       HFunc(TEvAnubisVGetResult, Handle)
                       HFunc(NMon::TEvHttpInfo, Handle)
-                      HFunc(TEvents::TEvGone, Handle)
                       HFunc(TEvents::TEvPoisonPill, HandlePoison)
                       )
 
@@ -153,7 +143,6 @@ namespace NKikimr {
         STRICT_STFUNC(WaitWriteCompletion,
                       HFunc(TEvAnubisOsirisPutResult, Handle)
                       HFunc(NMon::TEvHttpInfo, Handle)
-                      HFunc(TEvents::TEvGone, Handle)
                       HFunc(TEvents::TEvPoisonPill, HandlePoison)
                       )
 
@@ -209,15 +198,8 @@ namespace NKikimr {
         ////////////////////////////////////////////////////////////////////////
         // COMMON
         ////////////////////////////////////////////////////////////////////////
-        // This handler is called when TAnubisHttpInfoActor is finished
-        void Handle(TEvents::TEvGone::TPtr &ev, const TActorContext &ctx) {
-            Y_UNUSED(ctx);
-            ActiveActors.Erase(ev->Sender);
-        }
-
         void HandlePoison(TEvents::TEvPoisonPill::TPtr &ev, const TActorContext &ctx) {
             Y_UNUSED(ev);
-            ActiveActors.KillAndClear(ctx);
             Die(ctx);
         }
 
@@ -244,8 +226,6 @@ namespace NKikimr {
                             const TActorId &parentId,
                             const TActorId &skeletonId,
                             const TLogoBlobID &pos,
-                            TLogoBlobsSnapshot &&logoBlobsSnap,
-                            TBarriersSnapshot &&barriersSnap,
                             ui64 anubisOsirisMaxInFly)
             : TActorBootstrapped<TAnubisQuantumActor>()
             , HullCtx(hullCtx)
@@ -253,8 +233,6 @@ namespace NKikimr {
             , ParentId(parentId)
             , SkeletonId(skeletonId)
             , Pos(pos)
-            , LogoBlobsSnap(std::move(logoBlobsSnap))
-            , BarriersSnap(std::move(barriersSnap))
             , MaxInFly(anubisOsirisMaxInFly)
             , BlobsStatusMngr(HullCtx->VCtx->Top.get())
         {}
@@ -298,15 +276,6 @@ namespace NKikimr {
             NextRound(ctx);
         }
 
-        void Handle(TEvTakeHullSnapshotResult::TPtr &ev, const TActorContext &ctx) {
-            Become(&TThis::QuantumStateFunc);
-            auto &snap = ev->Get()->Snap;
-            auto a = std::make_unique<TAnubisQuantumActor>(HullCtx, QueueActorMapPtr, ctx.SelfID, SkeletonId, Pos,
-                    std::move(snap.LogoBlobsSnap), std::move(snap.BarriersSnap), AnubisOsirisMaxInFly);
-            auto aid = ctx.Register(a.release());
-            ActiveActors.Insert(aid, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
-        }
-
         void Handle(TEvAnubisQuantumDone::TPtr &ev, const TActorContext &ctx) {
             ActiveActors.Erase(ev->Sender);
 
@@ -329,11 +298,12 @@ namespace NKikimr {
         }
 
         void NextRound(const TActorContext &ctx) {
-            // get snapshot from Skeleton
             ++Quantum;
-            const bool indexSnap = true;
-            ctx.Send(SkeletonId, NActors::NewEvent<TEvTakeHullSnapshot>(indexSnap));
-            Become(&TThis::WaitForSnapshotStateFunc);
+            Become(&TThis::QuantumStateFunc);
+            auto a = std::make_unique<TAnubisQuantumActor>(HullCtx, QueueActorMapPtr, ctx.SelfID, SkeletonId, Pos,
+                    AnubisOsirisMaxInFly);
+            auto aid = ctx.Register(a.release());
+            ActiveActors.Insert(aid, __FILE__, __LINE__, ctx, NKikimrServices::BLOBSTORAGE);
         }
 
         void HandlePoison(TEvents::TEvPoisonPill::TPtr &ev, const TActorContext &ctx) {
@@ -353,12 +323,6 @@ namespace NKikimr {
             ctx.Send(ev->Sender, NActors::NewEvent<NMon::TEvHttpInfoRes>(str.Str(), TDbMon::SyncerInfoId));
         }
 
-
-        STRICT_STFUNC(WaitForSnapshotStateFunc,
-                      HFunc(TEvTakeHullSnapshotResult, Handle)
-                      HFunc(NMon::TEvHttpInfo, Handle)
-                      HFunc(TEvents::TEvPoisonPill, HandlePoison)
-                      )
 
         STRICT_STFUNC(QuantumStateFunc,
                       HFunc(TEvAnubisQuantumDone, Handle)
